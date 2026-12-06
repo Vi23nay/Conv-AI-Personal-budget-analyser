@@ -1,0 +1,256 @@
+[
+  {
+    "id": "eval_01",
+    "text": "My monthly salary is 65000",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "provide_income",
+    "expected_income": 65000.0,
+    "expected_items": []
+  },
+  {
+    "id": "eval_02",
+    "text": "I earn 75k per month and pay 18k for rent and 6000 for groceries",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": 75000.0,
+    "expected_items": [
+      {"category": "housing", "amount": 18000.0, "operation": "add"},
+      {"category": "groceries", "amount": 6000.0, "operation": "add"}
+    ]
+  },
+  {
+    "id": "eval_03",
+    "text": "Actually change rent to 20000",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "revise_amount",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "housing", "amount": 20000.0, "operation": "set"}
+    ]
+  },
+  {
+    "id": "eval_04",
+    "text": "Add 1500 to groceries",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "groceries", "amount": 1500.0, "operation": "add"}
+    ]
+  },
+  {
+    "id": "eval_05",
+    "text": "Remove dining entertainment",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "remove_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "dining_entertainment", "amount": null, "operation": "remove"}
+    ]
+  },
+  {
+    "id": "eval_06",
+    "text": "3200",
+    "last_asked_category": "utilities",
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": null, "amount": 3200.0, "operation": "set"}
+    ]
+  },
+  {
+    "id": "eval_07",
+    "text": "Show my budget summary",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "ask_summary",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_08",
+    "text": "Load sample profile entry_engineer",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "load_sample",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_09",
+    "text": "What is the weather in Pilani today?",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "unknown",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_10",
+    "text": "What categories are missing?",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "ask_missing",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_11",
+    "text": "Hi my name is Vinay and monthly salary is 1 Lakh rs",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "provide_income",
+    "expected_income": 100000.0,
+    "expected_items": []
+  },
+  {
+    "id": "eval_12",
+    "text": "something around 10 K",
+    "last_asked_category": "housing",
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": null, "amount": 10000.0, "operation": "set"}
+    ]
+  },
+  {
+    "id": "eval_13",
+    "text": "5k fuel and 10K driver salary",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "transport", "amount": 5000.0, "operation": "add"},
+      {"category": "domestic_help", "amount": 10000.0, "operation": "add"}
+    ]
+  },
+  {
+    "id": "eval_14",
+    "text": "20Rs fuel",
+    "last_asked_category": null,
+    "last_referenced_category": "transport",
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "transport", "amount": 20.0, "operation": "add"}
+    ]
+  },
+  {
+    "id": "eval_15",
+    "text": "subtract 300 from transport",
+    "last_asked_category": null,
+    "last_referenced_category": "transport",
+    "expected_intent": "revise_amount",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "transport", "amount": 300.0, "operation": "subtract"}
+    ]
+  },
+  {
+    "id": "eval_16",
+    "text": "15% of my total income is being used as House Rent",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "housing", "amount": 15.0, "operation": "set", "is_percentage": true}
+    ]
+  },
+  {
+    "id": "eval_17",
+    "text": "spent 1200 on pet supplies",
+    "last_asked_category": "utilities",
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": null, "amount": 1200.0, "operation": "add", "needs_clarification": true}
+    ]
+  },
+  {
+    "id": "eval_18",
+    "text": "My car loan emi is 8500 and insurance 2000",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "add_expense",
+    "expected_income": null,
+    "expected_items": [
+      {"category": "debt_emi", "amount": 8500.0, "operation": "set"},
+      {"category": "insurance", "amount": 2000.0, "operation": "set"}
+    ]
+  },
+  {
+    "id": "eval_19",
+    "text": "current budget",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "ask_summary",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_20",
+    "text": "Can we add more categories?",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "list_categories",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_21",
+    "text": "Make it 6500",
+    "last_asked_category": null,
+    "last_referenced_category": "groceries",
+    "expected_intent": "revise_amount",
+    "expected_income": null,
+    "expected_items": [
+      {"category": null, "amount": 6500.0, "operation": "set"}
+    ]
+  },
+  {
+    "id": "eval_22",
+    "text": "add 5000 to salary",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "provide_income",
+    "expected_income": 5000.0,
+    "expected_items": []
+  },
+  {
+    "id": "eval_23",
+    "text": "undo",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "undo",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_24",
+    "text": "why you added fuel in Housing & Rent instead of Transport?",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "unknown",
+    "expected_income": null,
+    "expected_items": []
+  },
+  {
+    "id": "eval_25",
+    "text": "hi",
+    "last_asked_category": null,
+    "last_referenced_category": null,
+    "expected_intent": "greet",
+    "expected_income": null,
+    "expected_items": []
+  }
+]
