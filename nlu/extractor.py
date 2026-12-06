@@ -1,0 +1,331 @@
+"""Member 2: Unified NLU facade routing between local Ollama, Prayogshala Transformers, and rules."""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import re
+import time
+from typing import Any, Optional
+
+from nlu.llm_extractor import LLMNLUExtractor, OllamaNLUExtractor
+from nlu.rule_extractor import RuleNLUExtractor
+from nlu.taxonomy import CategoryTaxonomy
+from shared.config import AppConfig, get_config
+from shared.schemas import NLUResult
+
+logger = logging.getLogger(__name__)
+_NUMBER_TOKEN_RE = re.compile(r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)")
+
+
+def _number_appears_in_text(value: float, text_numbers: list[float]) -> bool:
+    return any(abs(value - candidate) <= 1e-6 for candidate in text_numbers)
+
+
+def _has_cuda_transformers() -> bool:
+    if importlib.util.find_spec("transformers") is None:
+        return False
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+class NLUExtractor:
+    """Dispatches extraction to Ollama/Transformers LLM and/or deterministic rule parser."""
+
+    def __init__(
+        self,
+        config: AppConfig | None = None,
+        taxonomy: CategoryTaxonomy | None = None,
+        llm_extractor: Any | None = None,
+        rule_extractor: RuleNLUExtractor | None = None,
+    ) -> None:
+        self.config = config or get_config()
+        self.taxonomy = taxonomy or CategoryTaxonomy(self.config.taxonomy_path)
+        self.rule_extractor = rule_extractor or RuleNLUExtractor(self.taxonomy)
+        self.active_backend = self._resolve_backend()
+        if llm_extractor is not None:
+            self.llm_extractor = llm_extractor
+        elif self.active_backend == "ollama":
+            self.llm_extractor = OllamaNLUExtractor(
+                config=self.config, taxonomy=self.taxonomy
+            )
+        else:
+            self.llm_extractor = LLMNLUExtractor(
+                config=self.config, taxonomy=self.taxonomy
+            )
+
+    def _resolve_backend(self) -> str:
+        backend = self.config.llm_backend
+        if backend in {"ollama", "transformers"}:
+            return backend
+        return "transformers" if _has_cuda_transformers() else "ollama"
+
+    def extract(
+        self,
+        normalized_text: str,
+        last_asked_category: Optional[str] = None,
+        last_referenced_category: Optional[str] = None,
+        pending_clarification: Optional[dict[str, Any]] = None,
+        custom_keywords: Optional[dict[str, str]] = None,
+        recent_turns: Optional[list[dict[str, str]]] = None,
+    ) -> NLUResult:
+        """Extract intent and entities according to configured NLU_MODE and LLM_BACKEND."""
+        t0 = time.perf_counter()
+        mode = self.config.nlu_mode
+
+        if mode in {"llm", "hybrid"}:
+            try:
+                kwargs: dict[str, Any] = {
+                    "last_asked_category": last_asked_category,
+                    "last_referenced_category": last_referenced_category,
+                    "pending_clarification": pending_clarification,
+                    "custom_keywords": custom_keywords,
+                }
+                if recent_turns is not None:
+                    kwargs["recent_turns"] = recent_turns
+                result = self.llm_extractor.extract(normalized_text, **kwargs)
+                result = self._verify_number_grounding(result, normalized_text)
+                if mode == "hybrid":
+                    result = self._merge_rule_safety_net(
+                        result,
+                        normalized_text,
+                        last_asked_category=last_asked_category,
+                        last_referenced_category=last_referenced_category,
+                        pending_clarification=pending_clarification,
+                        custom_keywords=custom_keywords,
+                    )
+                    result = self._verify_number_grounding(result, normalized_text)
+                result.latency_ms = (time.perf_counter() - t0) * 1000.0
+                return result
+            except Exception as exc:
+                logger.info("Using rule fallback after LLM error: %s", exc)
+                fallback = self.rule_extractor.extract(
+                    normalized_text,
+                    last_asked_category=last_asked_category,
+                    last_referenced_category=last_referenced_category,
+                    pending_clarification=pending_clarification,
+                    custom_keywords=custom_keywords,
+                )
+                fallback.source = "rule_fallback"
+                fallback.error_reason = str(exc)
+                fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
+                return fallback
+
+        result = self.rule_extractor.extract(
+            normalized_text,
+            last_asked_category=last_asked_category,
+            last_referenced_category=last_referenced_category,
+            pending_clarification=pending_clarification,
+            custom_keywords=custom_keywords,
+        )
+        result.latency_ms = (time.perf_counter() - t0) * 1000.0
+        return result
+
+    def _merge_rule_safety_net(
+        self,
+        llm_result: NLUResult,
+        normalized_text: str,
+        *,
+        last_asked_category: Optional[str],
+        last_referenced_category: Optional[str],
+        pending_clarification: Optional[dict[str, Any]],
+        custom_keywords: Optional[dict[str, str]],
+    ) -> NLUResult:
+        """Backfill explicit income or named expense items if the LLM dropped them."""
+        rule_result = self.rule_extractor.extract(
+            normalized_text,
+            last_asked_category=last_asked_category,
+            last_referenced_category=last_referenced_category,
+            pending_clarification=pending_clarification,
+            custom_keywords=custom_keywords,
+        )
+        if (
+            pending_clarification
+            and rule_result.intent == "clarify_category"
+            and llm_result.intent
+            not in {
+                "reset",
+                "undo",
+                "help",
+                "ask_summary",
+                "ask_missing",
+                "list_categories",
+                "load_sample",
+            }
+        ):
+            rule_result.source = llm_result.source
+            return rule_result
+
+        if (
+            last_asked_category
+            and rule_result.income_amount is None
+            and len(rule_result.items) == 1
+            and rule_result.items[0].category is None
+            and not rule_result.items[0].needs_clarification
+            and llm_result.intent
+            not in {
+                "reset",
+                "undo",
+                "help",
+                "ask_summary",
+                "ask_missing",
+                "list_categories",
+                "load_sample",
+            }
+        ):
+            rule_result.source = llm_result.source
+            return rule_result
+
+        if llm_result.income_amount is not None and rule_result.income_amount is None:
+            if last_asked_category or rule_result.items:
+                llm_result.income_amount = None
+
+        if llm_result.income_amount is None and rule_result.income_amount is not None:
+            llm_result.income_amount = rule_result.income_amount
+            llm_result.income_operation = rule_result.income_operation
+            llm_result.items = [
+                item
+                for item in llm_result.items
+                if not (item.category is None and item.amount == rule_result.income_amount)
+            ]
+
+        text_matched_cats = {
+            cat
+            for cat, _, _, _ in self.taxonomy.find_all_categories(
+                normalized_text, custom_keywords=custom_keywords
+            )
+        }
+        existing_cats = {item.category for item in llm_result.items if item.category}
+        for r_item in rule_result.items:
+            if r_item.category and r_item.category not in existing_cats:
+                # Drop ungrounded LLM category guesses on the same amount (e.g., 'savings' for 'driver salary')
+                llm_result.items = [
+                    l_item
+                    for l_item in llm_result.items
+                    if not (
+                        l_item.amount == r_item.amount
+                        and l_item.category not in text_matched_cats
+                    )
+                ]
+                llm_result.items.append(r_item)
+                existing_cats.add(r_item.category)
+            elif r_item.category and r_item.category in existing_cats:
+                for l_item in llm_result.items:
+                    if l_item.category == r_item.category and l_item.amount == r_item.amount:
+                        if l_item.operation == "subtract" and r_item.operation != "subtract":
+                            l_item.operation = r_item.operation
+                        elif r_item.operation == "set" and l_item.operation == "add":
+                            l_item.operation = "set"
+
+        if (
+            len(llm_result.items) == 1
+            and len(rule_result.items) == 1
+            and rule_result.items[0].needs_clarification
+            and llm_result.items[0].category in {None, "other"}
+        ):
+            llm_result.items[0].category = None
+            llm_result.items[0].needs_clarification = True
+            llm_result.items[0].unknown_label = rule_result.items[0].unknown_label
+        elif (
+            rule_result.items
+            and any(r.needs_clarification for r in rule_result.items)
+            and any(l.category not in text_matched_cats for l in llm_result.items)
+        ):
+            for r_item in rule_result.items:
+                if r_item.needs_clarification:
+                    llm_result.items = [
+                        l_item
+                        for l_item in llm_result.items
+                        if not (
+                            l_item.amount == r_item.amount
+                            and l_item.category not in text_matched_cats
+                        )
+                    ]
+                    llm_result.items.append(r_item)
+
+        if not llm_result.items and rule_result.items and llm_result.intent in {
+            "greet",
+            "provide_income",
+            "add_expense",
+            "revise_amount",
+            "remove_expense",
+            "clarify_category",
+        }:
+            llm_result.items = rule_result.items
+            if llm_result.intent in {"greet", "provide_income"} and llm_result.income_amount is None:
+                llm_result.intent = rule_result.intent
+
+        if llm_result.intent == "help" and rule_result.intent == "list_categories":
+            llm_result.intent = "list_categories"
+
+        if llm_result.intent in {"unknown", "greet"} and rule_result.intent != "unknown":
+            if llm_result.intent == "unknown" or rule_result.income_amount is not None or rule_result.items or llm_result.items:
+                llm_result.intent = rule_result.intent
+                if not llm_result.items and rule_result.items:
+                    llm_result.items = rule_result.items
+                if llm_result.profile_name is None:
+                    llm_result.profile_name = rule_result.profile_name
+        elif llm_result.intent == "provide_income" and llm_result.items:
+            llm_result.intent = "add_expense"
+        elif (
+            llm_result.intent == "add_expense"
+            and llm_result.income_amount is not None
+            and not llm_result.items
+        ):
+            llm_result.intent = rule_result.intent
+            if rule_result.income_operation != "set":
+                llm_result.income_operation = rule_result.income_operation
+
+        if llm_result.intent in {
+            "unknown",
+            "greet",
+            "ask_summary",
+            "ask_missing",
+            "list_categories",
+            "load_sample",
+            "undo",
+            "reset",
+            "help",
+        }:
+            llm_result.items = []
+            llm_result.income_amount = None
+
+        if llm_result.intent != "load_sample":
+            llm_result.profile_name = None
+        return llm_result
+
+    def _verify_number_grounding(
+        self, result: NLUResult, normalized_text: str
+    ) -> NLUResult:
+        """Strip any hallucinated numbers from LLM output that do not appear in input text."""
+        text_numbers = [float(m) for m in _NUMBER_TOKEN_RE.findall(normalized_text)]
+
+        if result.income_amount is not None and not _number_appears_in_text(
+            result.income_amount, text_numbers
+        ):
+            logger.warning(
+                "Dropped ungrounded income_amount=%s not present in %r",
+                result.income_amount,
+                normalized_text,
+            )
+            result.income_amount = None
+
+        grounded_items = []
+        for item in result.items:
+            if item.amount is not None and not _number_appears_in_text(
+                item.amount, text_numbers
+            ):
+                logger.warning(
+                    "Dropped ungrounded item amount=%s (category=%s) not present in %r",
+                    item.amount,
+                    item.category,
+                    normalized_text,
+                )
+                continue
+            grounded_items.append(item)
+        result.items = grounded_items
+        return result
