@@ -1,0 +1,326 @@
+{
+  "required_categories": [
+    "housing",
+    "utilities",
+    "groceries",
+    "transport"
+  ],
+  "categories": {
+    "housing": {
+      "bucket": "needs",
+      "display_name": "Housing & Rent",
+      "synonyms": [
+        "housing",
+        "rent",
+        "house rent",
+        "home rent",
+        "pg",
+        "hostel",
+        "room",
+        "apartment",
+        "flat",
+        "maintenance",
+        "society charges",
+        "mortgage",
+        "home emi"
+      ]
+    },
+    "utilities": {
+      "bucket": "needs",
+      "display_name": "Utilities & Bills",
+      "synonyms": [
+        "utilities",
+        "utility",
+        "electricity",
+        "eb",
+        "eb bill",
+        "power bill",
+        "water bill",
+        "water",
+        "gas",
+        "lpg",
+        "cylinder",
+        "wifi",
+        "wi-fi",
+        "internet",
+        "broadband",
+        "mobile bill",
+        "phone bill",
+        "recharge",
+        "bills"
+      ]
+    },
+    "groceries": {
+      "bucket": "needs",
+      "display_name": "Groceries & Household Food",
+      "synonyms": [
+        "groceries",
+        "grocery",
+        "ration",
+        "vegetables",
+        "veggies",
+        "fruits",
+        "milk",
+        "dairy",
+        "supermarket",
+        "blinkit",
+        "zepto",
+        "bigbasket",
+        "food",
+        "provisions",
+        "household supplies"
+      ]
+    },
+    "transport": {
+      "bucket": "needs",
+      "display_name": "Transport & Commute",
+      "synonyms": [
+        "transport",
+        "transportation",
+        "commute",
+        "travel",
+        "metro",
+        "bus",
+        "train",
+        "fuel",
+        "petrol",
+        "diesel",
+        "cng",
+        "cab",
+        "uber",
+        "ola",
+        "rapido",
+        "auto",
+        "rickshaw",
+        "parking",
+        "toll"
+      ]
+    },
+    "domestic_help": {
+      "bucket": "needs",
+      "display_name": "Domestic Help & Staff",
+      "synonyms": [
+        "domestic help",
+        "house help",
+        "maid",
+        "maid salary",
+        "cook",
+        "cook salary",
+        "driver",
+        "driver salary",
+        "nanny",
+        "babysitter",
+        "watchman",
+        "security guard",
+        "gardener",
+        "cleaner",
+        "servant",
+        "staff salary"
+      ]
+    },
+    "healthcare": {
+      "bucket": "needs",
+      "display_name": "Healthcare & Medical",
+      "synonyms": [
+        "healthcare",
+        "health",
+        "medical",
+        "medicine",
+        "medicines",
+        "pharmacy",
+        "doctor",
+        "clinic",
+        "hospital",
+        "checkup",
+        "dental"
+      ]
+    },
+    "insurance": {
+      "bucket": "needs",
+      "display_name": "Insurance & Protection",
+      "synonyms": [
+        "insurance",
+        "health insurance",
+        "life insurance",
+        "term insurance",
+        "car insurance",
+        "bike insurance",
+        "vehicle insurance",
+        "policy premium",
+        "premium"
+      ]
+    },
+    "debt_emi": {
+      "bucket": "needs",
+      "display_name": "Loans, EMIs & Credit Debt",
+      "synonyms": [
+        "debt",
+        "emi",
+        "emis",
+        "loan",
+        "loans",
+        "car loan",
+        "personal loan",
+        "education loan",
+        "credit card bill",
+        "credit card",
+        "installment"
+      ]
+    },
+    "education": {
+      "bucket": "needs",
+      "display_name": "Education & Learning",
+      "synonyms": [
+        "education",
+        "tuition",
+        "books",
+        "course",
+        "courses",
+        "fees",
+        "college fees",
+        "school fees",
+        "coaching",
+        "study"
+      ]
+    },
+    "taxes": {
+      "bucket": "needs",
+      "display_name": "Taxes & Government Dues",
+      "synonyms": [
+        "tax",
+        "taxes",
+        "income tax",
+        "advance tax",
+        "tds",
+        "property tax"
+      ]
+    },
+    "dining_entertainment": {
+      "bucket": "wants",
+      "display_name": "Dining Out & Entertainment",
+      "synonyms": [
+        "dining",
+        "dining out",
+        "restaurant",
+        "restaurants",
+        "eating out",
+        "swiggy",
+        "zomato",
+        "coffee",
+        "cafe",
+        "snacks",
+        "entertainment",
+        "movies",
+        "cinema",
+        "netflix",
+        "spotify",
+        "prime",
+        "hotstar",
+        "ott",
+        "subscription",
+        "subscriptions",
+        "leisure",
+        "weekend"
+      ]
+    },
+    "shopping": {
+      "bucket": "wants",
+      "display_name": "Shopping, Apparel & Electronics",
+      "synonyms": [
+        "shopping",
+        "clothes",
+        "clothing",
+        "apparel",
+        "shoes",
+        "footwear",
+        "accessories",
+        "amazon",
+        "flipkart",
+        "myntra",
+        "electronics",
+        "gadgets",
+        "appliances"
+      ]
+    },
+    "personal_care": {
+      "bucket": "wants",
+      "display_name": "Personal Care & Fitness",
+      "synonyms": [
+        "personal care",
+        "salon",
+        "haircut",
+        "grooming",
+        "skincare",
+        "cosmetics",
+        "spa",
+        "laundry",
+        "dry cleaning",
+        "gym",
+        "fitness",
+        "yoga"
+      ]
+    },
+    "travel_vacation": {
+      "bucket": "wants",
+      "display_name": "Travel & Vacations",
+      "synonyms": [
+        "vacation",
+        "vacations",
+        "holiday",
+        "holidays",
+        "trip",
+        "trips",
+        "flight",
+        "flights",
+        "hotel",
+        "airbnb",
+        "tour"
+      ]
+    },
+    "family_gifts": {
+      "bucket": "wants",
+      "display_name": "Family Support, Gifts & Donations",
+      "synonyms": [
+        "family",
+        "family support",
+        "parents",
+        "gift",
+        "gifts",
+        "donation",
+        "donations",
+        "charity",
+        "allowance",
+        "pocket money"
+      ]
+    },
+    "savings": {
+      "bucket": "savings",
+      "display_name": "Planned Savings & Investments",
+      "synonyms": [
+        "savings",
+        "saving",
+        "sip",
+        "mutual fund",
+        "mutual funds",
+        "investment",
+        "investments",
+        "stocks",
+        "rd",
+        "fd",
+        "emergency fund",
+        "ppf",
+        "nps"
+      ]
+    },
+    "other": {
+      "bucket": "wants",
+      "display_name": "Other / Miscellaneous",
+      "synonyms": [
+        "other",
+        "misc",
+        "miscellaneous",
+        "general"
+      ]
+    }
+  }
+}
