@@ -10,10 +10,10 @@
 
 | Member | Module | Key Files | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Member 1** | Interface, Preprocessing & Responder | `app/preprocessor.py`, `app/responder.py`, `app/orchestrator.py`, `app/api.py`, `app/ui.py`, `app/cli.py` | Input sanitization/currency normalization (`₹15k`, `1.2L`), REST API, Streamlit UI, CLI, and response formatting |
-| **Member 2** | NLU & Open-Source LLM Extractor | `nlu/extractor.py`, `nlu/llm_extractor.py`, `nlu/rule_extractor.py`, `nlu/taxonomy.py` | Intent classification & structured entity extraction via `Qwen/Qwen2.5-7B-Instruct` (`bfloat16`/4-bit) with deterministic rule fallback |
-| **Member 3** | Dialogue Manager & Persistence | `dialogue/state_manager.py`, `dialogue/policy.py`, `dialogue/storage.py` | Multi-turn context tracking, missing-category slot filling, revision/undo history, SQLite persistence |
-| **Member 4** | Budget Engine, Advisor & Data | `engine/calculator.py`, `engine/advisor.py`, `data/*.json`, `tests/test_e2e_scenarios.py` | Deterministic budget math, 50/30/20 policy alerts, synthetic profiles (`seed=42`), E2E scenario suite |
+| **Vinay Singh** *(PR #1)* | NLU & Open-Source LLM Extractor | `nlu/extractor.py`, `nlu/llm_extractor.py`, `nlu/rule_extractor.py`, `nlu/taxonomy.py`, `data/taxonomy.json`, `scripts/benchmark_nlu.py` | Intent & entity extraction via `Qwen2.5` (few-shot + JSON schema) with fuzzy typo tolerance, number-grounding checks, and rule fallback |
+| **Abhishek Tiwari** *(PR #2)* | Budget Engine, Advisor & Data | `engine/calculator.py`, `engine/advisor.py`, `data/budget_rules.json`, `data/synthetic_profiles.json`, `tests/test_e2e_scenarios.py` | Deterministic budget math, 50/30/20 policy alerts, synthetic profiles/rules (`seed=42`), and E2E scenario suite |
+| **Shubham Agarwal** *(PR #3)* | Dialogue Manager & Persistence | `dialogue/state_manager.py`, `dialogue/policy.py`, `dialogue/storage.py` | Multi-turn context tracking, missing-category slot filling, category clarification + custom keyword learning, `undo`/new-month `reset`, SQLite persistence |
+| **Sukriti Sukhija** *(PR #4)* | Interface, Preprocessing & Responder | `app/preprocessor.py`, `app/responder.py`, `app/orchestrator.py`, `app/api.py`, `app/ui.py`, `app/cli.py` | Input sanitization/currency normalization (`₹15k`, `1 Lakh`, `20Rs fuel`), REST API, interactive Streamlit UI, CLI, and response formatting |
 
 ---
 
@@ -94,7 +94,7 @@ pytest -v
 ```
 
 Run individual member test suites for the demo video:
-- **Member 1:** `python -m unittest tests/test_member1_app_io.py -v`
-- **Member 2:** `python -m unittest tests/test_member2_nlu.py -v`
-- **Member 3:** `python -m unittest tests/test_member3_dialogue.py -v`
-- **Member 4:** `python -m unittest tests/test_member4_engine.py tests/test_e2e_scenarios.py -v`
+- **Vinay Singh (NLU & LLM):** `python -m unittest tests/test_member2_nlu.py -v`
+- **Abhishek Tiwari (Budget Engine & E2E):** `python -m unittest tests/test_member4_engine.py tests/test_e2e_scenarios.py -v`
+- **Shubham Agarwal (Dialogue & Persistence):** `python -m unittest tests/test_member3_dialogue.py -v`
+- **Sukriti Sukhija (Interface, I/O & Responder):** `python -m unittest tests/test_member1_app_io.py -v`
