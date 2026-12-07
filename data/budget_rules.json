@@ -1,0 +1,21 @@
+{
+  "framework": "50/30/20 Personal Budgeting Guidelines (Synthetic Policy Rules)",
+  "thresholds": {
+    "needs_max_pct": 50.0,
+    "wants_max_pct": 30.0,
+    "savings_min_pct": 20.0,
+    "housing_max_pct": 35.0,
+    "dining_max_pct": 15.0,
+    "transport_max_pct": 15.0
+  },
+  "recommendations": {
+    "deficit": "Your expenses exceed your income. Prioritize cutting discretionary wants (dining/subscriptions) or renegotiating fixed housing costs immediately.",
+    "missing_income": "Add your monthly income so I can compute accurate category percentages and savings capacity.",
+    "housing_high": "Housing exceeds 35% of income. Consider roommates, renegotiating rent, or capping other fixed costs to protect cash flow.",
+    "wants_high": "Discretionary spending ('wants') is above the 30% benchmark. Set a weekly cap on dining out, delivery apps, and impulse shopping.",
+    "dining_high": "Dining & entertainment exceeds 15% of income. Meal prepping or limiting delivery orders can free up immediate monthly savings.",
+    "needs_high": "Essential expenses ('needs') exceed 50% of income. Audit recurring utility plans and commute options for lower-cost alternatives.",
+    "savings_low": "Net savings rate is below 20%. Automate an early-month transfer (e.g., 10-20% of income) before variable spending starts.",
+    "healthy": "Your budget is balanced within the 50/30/20 guidelines with a positive monthly surplus."
+  }
+}
