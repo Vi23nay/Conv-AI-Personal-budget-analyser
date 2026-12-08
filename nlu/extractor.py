@@ -16,6 +16,17 @@ from shared.schemas import NLUResult
 
 logger = logging.getLogger(__name__)
 _NUMBER_TOKEN_RE = re.compile(r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)")
+_COMMAND_INTENTS = frozenset(
+    {
+        "reset",
+        "undo",
+        "help",
+        "ask_summary",
+        "ask_missing",
+        "list_categories",
+        "load_sample",
+    }
+)
 
 
 def _number_appears_in_text(value: float, text_numbers: list[float]) -> bool:
@@ -99,6 +110,42 @@ class NLUExtractor:
                         custom_keywords=custom_keywords,
                     )
                     result = self._verify_number_grounding(result, normalized_text)
+                elif pending_clarification:
+                    has_num = bool(_NUMBER_TOKEN_RE.search(normalized_text))
+                    if (
+                        has_num
+                        and result.intent == "clarify_category"
+                        and not any(i.amount is not None for i in result.items)
+                    ):
+                        # New message supplied a numeric amount instead of a category name; don't trap it in clarification.
+                        fallback = self.rule_extractor.extract(
+                            normalized_text,
+                            last_asked_category=last_asked_category,
+                            last_referenced_category=last_referenced_category,
+                            pending_clarification=pending_clarification,
+                            custom_keywords=custom_keywords,
+                        )
+                        if fallback.intent != "unknown":
+                            fallback.source = "rule_fallback"
+                            fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
+                            return fallback
+                    elif (
+                        not has_num
+                        and result.intent not in _COMMAND_INTENTS
+                        and (result.intent != "clarify_category" or not any(i.category for i in result.items))
+                    ):
+                        # Category reply while clarification is pending (e.g. 'dining_entertainment' or 'skip').
+                        fallback = self.rule_extractor.extract(
+                            normalized_text,
+                            last_asked_category=last_asked_category,
+                            last_referenced_category=last_referenced_category,
+                            pending_clarification=pending_clarification,
+                            custom_keywords=custom_keywords,
+                        )
+                        if fallback.intent == "clarify_category":
+                            fallback.source = "rule_fallback"
+                            fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
+                            return fallback
                 result.latency_ms = (time.perf_counter() - t0) * 1000.0
                 return result
             except Exception as exc:
@@ -145,17 +192,17 @@ class NLUExtractor:
         )
         if (
             pending_clarification
+            and llm_result.intent == "clarify_category"
+            and rule_result.intent in {"provide_income", "add_expense", "revise_amount", "remove_expense"}
+            and _NUMBER_TOKEN_RE.search(normalized_text)
+        ):
+            rule_result.source = llm_result.source
+            return rule_result
+
+        if (
+            pending_clarification
             and rule_result.intent == "clarify_category"
-            and llm_result.intent
-            not in {
-                "reset",
-                "undo",
-                "help",
-                "ask_summary",
-                "ask_missing",
-                "list_categories",
-                "load_sample",
-            }
+            and llm_result.intent not in _COMMAND_INTENTS
         ):
             rule_result.source = llm_result.source
             return rule_result
@@ -166,16 +213,7 @@ class NLUExtractor:
             and len(rule_result.items) == 1
             and rule_result.items[0].category is None
             and not rule_result.items[0].needs_clarification
-            and llm_result.intent
-            not in {
-                "reset",
-                "undo",
-                "help",
-                "ask_summary",
-                "ask_missing",
-                "list_categories",
-                "load_sample",
-            }
+            and llm_result.intent not in _COMMAND_INTENTS
         ):
             rule_result.source = llm_result.source
             return rule_result
@@ -319,6 +357,12 @@ class NLUExtractor:
             if item.amount is not None and not _number_appears_in_text(
                 item.amount, text_numbers
             ):
+                if result.intent == "clarify_category" and item.category:
+                    # Clarification replies name only a category; clear echoed pending amounts instead of dropping the category.
+                    item.amount = None
+                    item.is_percentage = False
+                    grounded_items.append(item)
+                    continue
                 logger.warning(
                     "Dropped ungrounded item amount=%s (category=%s) not present in %r",
                     item.amount,

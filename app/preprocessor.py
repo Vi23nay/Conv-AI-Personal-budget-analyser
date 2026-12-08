@@ -10,6 +10,7 @@ MAX_INPUT_CHARS = 1000
 
 _NEGATIVE_RE = re.compile(r"(?<!\w)-\s*\d+(?:\.\d+)?|\bminus\s+\d+(?:\.\d+)?", re.IGNORECASE)
 _COMMA_NUMBER_RE = re.compile(r"(\d),(?=\d)")
+_RUPEE_SUFFIX_RE = re.compile(r"(\d(?:\.\d+)?\s*[kKlL]?)\s*/-(?=\s|$|[,.;:!?])")
 _LPA_RE = re.compile(
     r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)\s*(?:"
     r"l\s*\.?\s*p\s*\.?\s*a\.?|"
@@ -68,8 +69,9 @@ class InputPreprocessor:
         # Check negative numbers after removing commas
         has_negative = bool(_NEGATIVE_RE.search(normalized))
 
-        # Replace currency tokens with a space so adjacent words (e.g. '20Rs fuel') stay separated.
+        # Replace currency tokens and Indian '/-' suffixes while keeping word boundaries separated.
         normalized = _CURRENCY_RE.sub(" ", normalized)
+        normalized = _RUPEE_SUFFIX_RE.sub(r"\1", normalized)
 
         # LPA is annual compensation; the budget is monthly, so canonicalize it to monthly income.
         def _monthly_lpa(match: re.Match[str]) -> str:

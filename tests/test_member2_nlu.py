@@ -349,6 +349,71 @@ class TestMember2NLU(unittest.TestCase):
         self.assertEqual(cats.get("groceries"), 5000.0)
         self.assertEqual(cats.get("utilities"), 2500.0)
 
+    def test_llm_clarify_category_preserves_category_when_amount_echoed(self) -> None:
+        from shared.schemas import ExtractedItem, NLUResult
+
+        class EchoAmountLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="clarify_category",
+                    items=[ExtractedItem(category="dining_entertainment", amount=1000.0, operation="set")],
+                    source="llm",
+                )
+
+        cfg = get_config()
+        llm_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "llm"})
+        extractor = NLUExtractor(config=llm_cfg, llm_extractor=EchoAmountLLM())
+        res = extractor.extract(
+            "dining_entertainment",
+            pending_clarification={"amount": 1000.0, "unknown_label": "ice-cream eat"},
+        )
+        self.assertEqual(res.intent, "clarify_category")
+        self.assertEqual(len(res.items), 1)
+        self.assertEqual(res.items[0].category, "dining_entertainment")
+        self.assertIsNone(res.items[0].amount)
+
+        class MisroutedCategoryLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="revise_amount",
+                    items=[ExtractedItem(category=None, amount=1000.0, operation="set")],
+                    source="llm",
+                )
+
+        extractor2 = NLUExtractor(config=llm_cfg, llm_extractor=MisroutedCategoryLLM())
+        res2 = extractor2.extract(
+            "dining_entertainment",
+            pending_clarification={"amount": 1000.0, "unknown_label": "ice-cream eat"},
+        )
+        self.assertEqual(res2.intent, "clarify_category")
+        self.assertEqual(res2.items[0].category, "dining_entertainment")
+
+    def test_numeric_expense_during_pending_clarification_not_trapped(self) -> None:
+        from shared.schemas import NLUResult
+
+        class StuckClarificationLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(intent="clarify_category", items=[], source="llm")
+
+        cfg = get_config()
+        pend = {"amount": 1000.0, "unknown_label": "ice-cream eat"}
+        for mode in ("llm", "hybrid"):
+            mode_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": mode})
+            extractor = NLUExtractor(config=mode_cfg, llm_extractor=StuckClarificationLLM())
+            res = extractor.extract("ice cream eat 750", pending_clarification=pend)
+            self.assertEqual(res.intent, "add_expense")
+            self.assertEqual(res.items[0].amount, 750.0)
+            self.assertTrue(res.items[0].needs_clarification)
+
+    def test_custom_keyword_matches_spacing_and_hyphen_variants(self) -> None:
+        ck = {"icecream eat": "dining_entertainment"}
+        for text, expected_amt in (("ice-cream eat 1000", 1000.0), ("ice cream eat 750", 750.0)):
+            res = self.nlu.extract(text, custom_keywords=ck)
+            self.assertEqual(res.intent, "add_expense")
+            self.assertFalse(res.items[0].needs_clarification)
+            self.assertEqual(res.items[0].category, "dining_entertainment")
+            self.assertEqual(res.items[0].amount, expected_amt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,26 @@ from typing import Optional
 from shared.config import get_config
 
 
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _compact_phrase(text: str) -> str:
+    """Collapse spaces and punctuation so compound keyword variants align."""
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _build_compact_custom_map(custom_keywords: dict[str, str] | None) -> dict[str, str]:
+    """Index 4+ char custom keywords by punctuation-free lowercase keys."""
+    if not custom_keywords:
+        return {}
+    mapping: dict[str, str] = {}
+    for kw, canonical in custom_keywords.items():
+        compact = _compact_phrase(kw)
+        if len(compact) >= 4:
+            mapping[compact] = canonical
+    return mapping
+
+
 class CategoryTaxonomy:
     """Loads canonical budget categories and maps user synonyms + custom keywords."""
 
@@ -50,6 +70,11 @@ class CategoryTaxonomy:
             kw_clean = kw.lower().strip()
             if kw_clean:
                 extra.append((kw_clean, canonical))
+                spaced = re.sub(r"[-_]+", " ", kw_clean).strip()
+                if spaced:
+                    extra.append((spaced, canonical))
+                    if " " in spaced:
+                        extra.append((spaced.replace(" ", "-"), canonical))
             cat_clean = canonical.lower().strip()
             if cat_clean:
                 extra.append((cat_clean.replace("_", " "), canonical))
@@ -73,6 +98,10 @@ class CategoryTaxonomy:
                 return custom_keywords[cleaned]
             if cleaned.replace(" ", "_") in set(custom_keywords.values()):
                 return cleaned.replace(" ", "_")
+            compact_map = _build_compact_custom_map(custom_keywords)
+            compact_cleaned = _compact_phrase(cleaned)
+            if compact_cleaned in compact_map:
+                return compact_map[compact_cleaned]
         for synonym, canonical in self._combined_pairs(custom_keywords):
             if re.search(rf"\b{re.escape(synonym)}\b", cleaned):
                 return canonical
@@ -96,6 +125,26 @@ class CategoryTaxonomy:
                     continue
                 occupied.append((start, end))
                 matches.append((canonical, start, end, m.group(0)))
+
+        compact_map = _build_compact_custom_map(custom_keywords)
+        if compact_map:
+            tokens = list(_WORD_TOKEN_RE.finditer(lower))
+            max_span = min(5, len(tokens))
+            for span_len in range(max_span, 0, -1):
+                for idx in range(len(tokens) - span_len + 1):
+                    first = tokens[idx]
+                    last = tokens[idx + span_len - 1]
+                    start, end = first.start(), last.end()
+                    if any(not (end <= s or start >= e) for s, e in occupied):
+                        continue
+                    raw_span = lower[start:end]
+                    if re.search(r"[^a-z0-9\s\-_]", raw_span):
+                        continue
+                    compact = _compact_phrase(raw_span)
+                    canonical = compact_map.get(compact)
+                    if canonical is not None:
+                        occupied.append((start, end))
+                        matches.append((canonical, start, end, text[start:end]))
 
         matches.sort(key=lambda item: item[1])
         return matches

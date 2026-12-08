@@ -235,6 +235,24 @@ class TestEndToEndScenarios(unittest.TestCase):
         self.assertEqual(r.nlu_result.intent, "provide_income")
         self.assertEqual(r.snapshot.income, 30000.0)
 
+    # Scenario / Edge 11: Custom keyword variants + Indian '/-' rupee suffix
+    def test_custom_keyword_variants_and_rupee_slash_dash_e2e(self) -> None:
+        self.assistant.handle_turn("ice-1", "Salary 100k")
+        r_unk = self.assistant.handle_turn("ice-1", "icecream eat 500")
+        self.assertIsNotNone(r_unk.snapshot.pending_clarification)
+
+        r_clar = self.assistant.handle_turn("ice-1", "dining_entertainment")
+        self.assertIsNone(r_clar.snapshot.pending_clarification)
+        self.assertEqual(r_clar.snapshot.expenses.get("dining_entertainment"), 500.0)
+
+        r_hyph = self.assistant.handle_turn("ice-1", "ice-cream eat 1000")
+        self.assertIsNone(r_hyph.snapshot.pending_clarification)
+        self.assertEqual(r_hyph.snapshot.expenses.get("dining_entertainment"), 1500.0)
+
+        r_spaced = self.assistant.handle_turn("ice-1", "ice cream eat 750/-")
+        self.assertIsNone(r_spaced.snapshot.pending_clarification)
+        self.assertEqual(r_spaced.snapshot.expenses.get("dining_entertainment"), 2250.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,6 +74,11 @@ class TestMember1AppIO(unittest.TestCase):
         self.assertTrue(res.is_valid)
         self.assertEqual(res.normalized_text, "20 fuel and 500 for cars")
 
+    def test_rupee_slash_dash_suffix_normalization(self) -> None:
+        res = self.preprocessor.process("s1", "ice cream eat 750/- and Rs. 1,200/- snacks 15k/-")
+        self.assertTrue(res.is_valid)
+        self.assertEqual(res.normalized_text, "ice cream eat 750 and 1200 snacks 15000")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -363,7 +363,7 @@ class DialogueManager:
             has_mutation = nlu.income_amount is not None or len(nlu.items) > 0
             if has_mutation:
                 self._push_undo_snapshot(state)
-            state.pending_clarification = None
+                state.pending_clarification = None
 
             if nlu.income_amount is not None:
                 action, warn = self._apply_income(
