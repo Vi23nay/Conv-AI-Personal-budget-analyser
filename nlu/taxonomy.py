@@ -11,7 +11,86 @@ from typing import Optional
 from shared.config import get_config
 
 
-_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+
+_NOISE_ACTION_WORDS = frozenset(
+    {
+        "eat",
+        "ate",
+        "eating",
+        "eaten",
+        "drink",
+        "drank",
+        "drinking",
+        "buy",
+        "bought",
+        "buying",
+        "order",
+        "ordered",
+        "ordering",
+        "purchase",
+        "purchased",
+        "purchasing",
+        "take",
+        "took",
+        "taking",
+        "get",
+        "getting",
+        "got",
+        "had",
+        "need",
+        "needed",
+        "want",
+        "wanted",
+        "cost",
+        "costs",
+        "costing",
+        "item",
+        "items",
+        "thing",
+        "things",
+    }
+)
+
+_IRREGULAR_LEMMAS = {
+    "groceries": "grocery",
+    "utilities": "utility",
+    "taxes": "tax",
+    "medicines": "medicine",
+    "movies": "movie",
+    "shoes": "shoe",
+    "clothes": "clothes",
+    "accessories": "accessory",
+    "supplies": "supply",
+    "fees": "fee",
+    "children": "child",
+    "men": "man",
+    "women": "woman",
+}
+
+
+def lemmatize_token(token: str) -> str:
+    """Apply lightweight, dependency-free inflection/plural lemmatization."""
+    word = token.lower().strip()
+    if word.endswith("'s"):
+        word = word[:-2]
+    if len(word) < 4:
+        return word
+    if word in _IRREGULAR_LEMMAS:
+        return _IRREGULAR_LEMMAS[word]
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("ches", "shes", "xes", "zes")) and len(word) > 4:
+        return word[:-2]
+    if word.endswith("s") and not word.endswith(("ss", "us", "sis", "ics", "ings")):
+        return word[:-1]
+    return word
+
+
+def lemmatize_phrase(text: str) -> str:
+    """Lemmatize each alphanumeric word token in a phrase."""
+    tokens = _WORD_TOKEN_RE.findall(text.lower())
+    return " ".join(lemmatize_token(tok) for tok in tokens)
 
 
 def _compact_phrase(text: str) -> str:
@@ -20,14 +99,23 @@ def _compact_phrase(text: str) -> str:
 
 
 def _build_compact_custom_map(custom_keywords: dict[str, str] | None) -> dict[str, str]:
-    """Index 4+ char custom keywords by punctuation-free lowercase keys."""
+    """Index custom keywords by raw, lemmatized, and noise-stripped compact keys."""
     if not custom_keywords:
         return {}
     mapping: dict[str, str] = {}
     for kw, canonical in custom_keywords.items():
-        compact = _compact_phrase(kw)
-        if len(compact) >= 4:
-            mapping[compact] = canonical
+        for variant in (kw, lemmatize_phrase(kw)):
+            compact = _compact_phrase(variant)
+            if len(compact) >= 4:
+                mapping[compact] = canonical
+        core_tokens = [
+            lemmatize_token(tok)
+            for tok in _WORD_TOKEN_RE.findall(kw.lower())
+            if tok not in _NOISE_ACTION_WORDS
+        ]
+        core_compact = "".join(core_tokens)
+        if len(core_compact) >= 4:
+            mapping[core_compact] = canonical
     return mapping
 
 
@@ -54,6 +142,11 @@ class CategoryTaxonomy:
         self._synonym_pairs = sorted(
             set(pairs), key=lambda p: len(p[0]), reverse=True
         )
+        self._lemma_map: dict[str, str] = {}
+        for syn, canonical in self._synonym_pairs:
+            lemma_key = lemmatize_phrase(syn)
+            if lemma_key and lemma_key not in self._lemma_map:
+                self._lemma_map[lemma_key] = canonical
         self._single_word_synonyms: list[tuple[str, str]] = [
             (syn, cat)
             for syn, cat in self._synonym_pairs
@@ -99,12 +192,18 @@ class CategoryTaxonomy:
             if cleaned.replace(" ", "_") in set(custom_keywords.values()):
                 return cleaned.replace(" ", "_")
             compact_map = _build_compact_custom_map(custom_keywords)
-            compact_cleaned = _compact_phrase(cleaned)
+            compact_cleaned = _compact_phrase(lemmatize_phrase(cleaned))
             if compact_cleaned in compact_map:
                 return compact_map[compact_cleaned]
+            raw_compact = _compact_phrase(cleaned)
+            if raw_compact in compact_map:
+                return compact_map[raw_compact]
         for synonym, canonical in self._combined_pairs(custom_keywords):
             if re.search(rf"\b{re.escape(synonym)}\b", cleaned):
                 return canonical
+        lemma_cleaned = lemmatize_phrase(cleaned)
+        if lemma_cleaned in self._lemma_map:
+            return self._lemma_map[lemma_cleaned]
         return None
 
     def find_all_categories(
@@ -127,8 +226,8 @@ class CategoryTaxonomy:
                 matches.append((canonical, start, end, m.group(0)))
 
         compact_map = _build_compact_custom_map(custom_keywords)
-        if compact_map:
-            tokens = list(_WORD_TOKEN_RE.finditer(lower))
+        tokens = list(_WORD_TOKEN_RE.finditer(lower))
+        if tokens and (compact_map or self._lemma_map):
             max_span = min(5, len(tokens))
             for span_len in range(max_span, 0, -1):
                 for idx in range(len(tokens) - span_len + 1):
@@ -138,10 +237,16 @@ class CategoryTaxonomy:
                     if any(not (end <= s or start >= e) for s, e in occupied):
                         continue
                     raw_span = lower[start:end]
-                    if re.search(r"[^a-z0-9\s\-_]", raw_span):
+                    if re.search(r"[^a-z0-9\s\-_']", raw_span):
                         continue
-                    compact = _compact_phrase(raw_span)
-                    canonical = compact_map.get(compact)
+                    lemma_span = lemmatize_phrase(raw_span)
+                    canonical: Optional[str] = None
+                    if compact_map:
+                        canonical = compact_map.get(_compact_phrase(lemma_span)) or compact_map.get(
+                            _compact_phrase(raw_span)
+                        )
+                    if canonical is None:
+                        canonical = self._lemma_map.get(lemma_span)
                     if canonical is not None:
                         occupied.append((start, end))
                         matches.append((canonical, start, end, text[start:end]))

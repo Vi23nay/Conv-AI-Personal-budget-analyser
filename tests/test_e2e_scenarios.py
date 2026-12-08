@@ -243,15 +243,20 @@ class TestEndToEndScenarios(unittest.TestCase):
 
         r_clar = self.assistant.handle_turn("ice-1", "dining_entertainment")
         self.assertIsNone(r_clar.snapshot.pending_clarification)
+        self.assertEqual(r_clar.snapshot.custom_keywords.get("icecream"), "dining_entertainment")
         self.assertEqual(r_clar.snapshot.expenses.get("dining_entertainment"), 500.0)
 
-        r_hyph = self.assistant.handle_turn("ice-1", "ice-cream eat 1000")
+        r_bare = self.assistant.handle_turn("ice-1", "ice cream 5000")
+        self.assertIsNone(r_bare.snapshot.pending_clarification)
+        self.assertEqual(r_bare.snapshot.expenses.get("dining_entertainment"), 5500.0)
+
+        r_hyph = self.assistant.handle_turn("ice-1", "ice-creams 1000")
         self.assertIsNone(r_hyph.snapshot.pending_clarification)
-        self.assertEqual(r_hyph.snapshot.expenses.get("dining_entertainment"), 1500.0)
+        self.assertEqual(r_hyph.snapshot.expenses.get("dining_entertainment"), 6500.0)
 
         r_spaced = self.assistant.handle_turn("ice-1", "ice cream eat 750/-")
         self.assertIsNone(r_spaced.snapshot.pending_clarification)
-        self.assertEqual(r_spaced.snapshot.expenses.get("dining_entertainment"), 2250.0)
+        self.assertEqual(r_spaced.snapshot.expenses.get("dining_entertainment"), 7250.0)
 
 
 if __name__ == "__main__":

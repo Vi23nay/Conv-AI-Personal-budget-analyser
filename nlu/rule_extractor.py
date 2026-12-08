@@ -6,7 +6,7 @@ from difflib import SequenceMatcher
 import re
 from typing import Any, Optional
 
-from nlu.taxonomy import CategoryTaxonomy
+from nlu.taxonomy import _NOISE_ACTION_WORDS, CategoryTaxonomy
 from shared.schemas import ExtractedItem, NLUResult, OperationType
 
 _GREET_RE = re.compile(
@@ -188,7 +188,7 @@ _STOPWORDS = {
     "yesterday", "today", "tomorrow", "extra", "more", "plus", "cost", "worth",
     "rupees", "rs", "inr", "the", "a", "an", "also", "then", "now", "please",
     "category", "new", "custom", "create", "map", "assign", "call",
-}
+}.union(_NOISE_ACTION_WORDS)
 
 
 def _extract_clause_amount(clause: str) -> tuple[Optional[float], bool]:

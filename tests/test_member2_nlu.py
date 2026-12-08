@@ -406,13 +406,36 @@ class TestMember2NLU(unittest.TestCase):
             self.assertTrue(res.items[0].needs_clarification)
 
     def test_custom_keyword_matches_spacing_and_hyphen_variants(self) -> None:
-        ck = {"icecream eat": "dining_entertainment"}
-        for text, expected_amt in (("ice-cream eat 1000", 1000.0), ("ice cream eat 750", 750.0)):
-            res = self.nlu.extract(text, custom_keywords=ck)
-            self.assertEqual(res.intent, "add_expense")
-            self.assertFalse(res.items[0].needs_clarification)
-            self.assertEqual(res.items[0].category, "dining_entertainment")
-            self.assertEqual(res.items[0].amount, expected_amt)
+        # 1. Spend verbs like 'eat' are stripped so core noun label ('icecream') is learned
+        r_unk = self.nlu.extract("icecream eat 500")
+        self.assertTrue(r_unk.items[0].needs_clarification)
+        self.assertEqual(r_unk.items[0].unknown_label, "icecream")
+
+        # 2. Compound, hyphenated, plural-lemmatized, and legacy verb-suffixed keys all match
+        for ck in (
+            {"icecream": "dining_entertainment"},
+            {"icecream eat": "dining_entertainment"},
+        ):
+            for text, expected_amt in (
+                ("ice cream 5000", 5000.0),
+                ("icecreams 300", 300.0),
+                ("ice-cream eat 1000", 1000.0),
+                ("ice cream eat 750", 750.0),
+            ):
+                with self.subTest(ck=ck, text=text):
+                    res = self.nlu.extract(text, custom_keywords=ck)
+                    self.assertEqual(res.intent, "add_expense")
+                    self.assertFalse(res.items[0].needs_clarification)
+                    self.assertEqual(res.items[0].category, "dining_entertainment")
+                    self.assertEqual(res.items[0].amount, expected_amt)
+
+    def test_lightweight_lemmatization_matches_builtin_plurals(self) -> None:
+        res = self.nlu.extract("coffees 250, cabs 400, emis 12000, tuitions 5000")
+        cats = {i.category: i.amount for i in res.items}
+        self.assertEqual(cats.get("dining_entertainment"), 250.0)
+        self.assertEqual(cats.get("transport"), 400.0)
+        self.assertEqual(cats.get("debt_emi"), 12000.0)
+        self.assertEqual(cats.get("education"), 5000.0)
 
 
 if __name__ == "__main__":
