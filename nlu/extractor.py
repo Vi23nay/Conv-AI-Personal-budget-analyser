@@ -268,6 +268,8 @@ class NLUExtractor:
             llm_result.items[0].category = None
             llm_result.items[0].needs_clarification = True
             llm_result.items[0].unknown_label = rule_result.items[0].unknown_label
+            if llm_result.items[0].operation == "subtract" and rule_result.items[0].operation != "subtract":
+                llm_result.items[0].operation = rule_result.items[0].operation
         elif (
             rule_result.items
             and any(r.needs_clarification for r in rule_result.items)
@@ -284,6 +286,20 @@ class NLUExtractor:
                         )
                     ]
                     llm_result.items.append(r_item)
+
+        if not any(r.operation == "subtract" for r in rule_result.items):
+            for l_item in llm_result.items:
+                if l_item.operation == "subtract":
+                    matched = next(
+                        (
+                            r
+                            for r in rule_result.items
+                            if r.amount == l_item.amount
+                            and (r.category == l_item.category or r.needs_clarification)
+                        ),
+                        None,
+                    )
+                    l_item.operation = matched.operation if matched else "add"
 
         if not llm_result.items and rule_result.items and llm_result.intent in {
             "greet",

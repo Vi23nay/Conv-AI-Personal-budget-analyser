@@ -463,6 +463,34 @@ class TestMember2NLU(unittest.TestCase):
         self.assertTrue(hyb_res.items[0].is_percentage)
         self.assertFalse(hyb_res.items[0].needs_clarification)
 
+    def test_hybrid_drops_hallucinated_subtract_on_clarification_item(self) -> None:
+        from shared.schemas import ExtractedItem, NLUResult
+
+        class SubtractLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="add_expense",
+                    items=[
+                        ExtractedItem(
+                            category=None,
+                            amount=1000.0,
+                            operation="subtract",
+                            needs_clarification=True,
+                            unknown_label="icecream",
+                        )
+                    ],
+                    source="llm",
+                )
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=SubtractLLM())
+        res = extractor.extract("1000 icecream")
+        self.assertEqual(res.intent, "add_expense")
+        self.assertEqual(res.items[0].operation, "add")
+        self.assertTrue(res.items[0].needs_clarification)
+        self.assertEqual(res.items[0].unknown_label, "icecream")
+
 
 if __name__ == "__main__":
     unittest.main()
