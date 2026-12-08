@@ -139,6 +139,10 @@ _CANCEL_WORDS = {"cancel", "skip", "ignore", "never mind", "nevermind", "none", 
 
 _NUMBER_RE = re.compile(r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)")
 _PERCENT_RE = re.compile(r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)\s*(?:%|percent\b)", re.IGNORECASE)
+_PERCENT_OF_BASE_RE = re.compile(
+    r"(?:%|percent)\s+(?:of\s+)?(?:(?:my|the|total|monthly|net|gross|annual)\s+)*(?:income|salary|earnings|paycheck|paycheque|pay|stipend|revenue|budget)\b",
+    re.IGNORECASE,
+)
 _FROM_TO_RE = re.compile(
     r"\bfrom\s+\d+(?:\.\d+)?\s+to\s+(\d+(?:\.\d+)?)", re.IGNORECASE
 )
@@ -207,12 +211,13 @@ def _extract_clause_amount(clause: str) -> tuple[Optional[float], bool]:
 
 def _extract_unknown_label(clause: str) -> Optional[str]:
     """Extract a potential unrecognized category/item phrase from a numeric clause."""
+    base = _PERCENT_OF_BASE_RE.sub(" ", clause)
     prep_match = re.search(
         r"\b(?:for|on|towards|under|as)\s+([a-zA-Z][a-zA-Z0-9\s_-]{1,35})",
-        clause,
+        base,
         re.IGNORECASE,
     )
-    candidate = prep_match.group(1) if prep_match else clause
+    candidate = prep_match.group(1) if prep_match else base
     cleaned = _PERCENT_RE.sub(" ", candidate)
     cleaned = _NUMBER_RE.sub(" ", cleaned)
     tokens = [
@@ -423,12 +428,25 @@ class RuleNLUExtractor:
             has_income_word = any(
                 re.search(rf"\b{re.escape(k)}\b", c_lower) for k in _INCOME_KEYWORDS
             ) or _has_fuzzy_income_keyword(c_lower, _STOPWORDS)
-            is_income_clause = has_income_word and not cats and not is_third_party_salary
+            clause_amt, clause_is_pct = _extract_clause_amount(clause)
+            is_pct_base_ref = bool(
+                clause_is_pct
+                and (
+                    _PERCENT_OF_BASE_RE.search(c_lower)
+                    or last_asked_category
+                    or last_referenced_category
+                )
+            )
+            is_income_clause = (
+                has_income_word
+                and not cats
+                and not is_third_party_salary
+                and not is_pct_base_ref
+            )
 
             if is_income_clause:
-                amt, is_pct = _extract_clause_amount(clause)
-                if amt is not None and not is_pct:
-                    income_amount = amt
+                if clause_amt is not None and not clause_is_pct:
+                    income_amount = clause_amt
                     income_op = _detect_operation(clause, text, is_income=True)
                 continue
 

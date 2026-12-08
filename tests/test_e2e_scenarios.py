@@ -258,6 +258,16 @@ class TestEndToEndScenarios(unittest.TestCase):
         self.assertIsNone(r_spaced.snapshot.pending_clarification)
         self.assertEqual(r_spaced.snapshot.expenses.get("dining_entertainment"), 7250.0)
 
+    # Scenario / Edge 12: Percentage-of-salary answer to missing core category prompt
+    def test_percentage_of_salary_slot_reply_e2e(self) -> None:
+        r1 = self.assistant.handle_turn("pct-slot", "Salary is 100000")
+        self.assertEqual(r1.snapshot.next_prompt_category, "housing")
+
+        r2 = self.assistant.handle_turn("pct-slot", "10% of my salary")
+        self.assertIsNone(r2.snapshot.pending_clarification)
+        self.assertEqual(r2.snapshot.expenses.get("housing"), 10000.0)
+        self.assertEqual(r2.snapshot.next_prompt_category, "utilities")
+
 
 if __name__ == "__main__":
     unittest.main()

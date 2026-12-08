@@ -437,6 +437,32 @@ class TestMember2NLU(unittest.TestCase):
         self.assertEqual(cats.get("debt_emi"), 12000.0)
         self.assertEqual(cats.get("education"), 5000.0)
 
+    def test_percentage_of_salary_binds_to_asked_category(self) -> None:
+        from shared.schemas import NLUResult
+
+        rule_res = self.nlu.extract("10% of my salary", last_asked_category="housing")
+        self.assertEqual(rule_res.intent, "add_expense")
+        self.assertIsNone(rule_res.income_amount)
+        self.assertEqual(len(rule_res.items), 1)
+        self.assertIsNone(rule_res.items[0].category)
+        self.assertEqual(rule_res.items[0].amount, 10.0)
+        self.assertTrue(rule_res.items[0].is_percentage)
+        self.assertFalse(rule_res.items[0].needs_clarification)
+
+        # Even if LLM misreads '10% of my salary' as income=10, hybrid mode preserves the asked slot reply.
+        class MisreadPctLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(intent="provide_income", income_amount=10.0, items=[], source="llm")
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=MisreadPctLLM())
+        hyb_res = extractor.extract("10% of my salary", last_asked_category="housing")
+        self.assertIsNone(hyb_res.income_amount)
+        self.assertEqual(hyb_res.items[0].amount, 10.0)
+        self.assertTrue(hyb_res.items[0].is_percentage)
+        self.assertFalse(hyb_res.items[0].needs_clarification)
+
 
 if __name__ == "__main__":
     unittest.main()
