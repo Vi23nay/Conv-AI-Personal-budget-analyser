@@ -491,6 +491,98 @@ class TestMember2NLU(unittest.TestCase):
         self.assertTrue(res.items[0].needs_clarification)
         self.assertEqual(res.items[0].unknown_label, "icecream")
 
+    def test_default_config_is_hybrid_and_verify_llm_ready_enforces_runtime_gate(self) -> None:
+        import os
+        import urllib.error
+        from app.orchestrator import BudgetAssistant
+
+        with patch("shared.config._load_dotenv"), patch.dict(os.environ, {}, clear=True):
+            default_cfg = get_config()
+        self.assertEqual(default_cfg.nlu_mode, "hybrid")
+        self.assertEqual(default_cfg.ollama_model, "qwen2.5:3b")
+        self.assertEqual(default_cfg.ollama_timeout, 120.0)
+
+        # 1. Rule mode must fail startup gate
+        rule_cfg = type(default_cfg)(**{**default_cfg.__dict__, "nlu_mode": "rule"})
+        ok_rule, msg_rule = NLUExtractor(config=rule_cfg).verify_llm_ready()
+        self.assertFalse(ok_rule)
+        self.assertIn("NLU_MODE='rule'", msg_rule)
+
+        # 2. Unreachable Ollama must fail startup gate
+        ollama_cfg = type(default_cfg)(**{**default_cfg.__dict__, "nlu_mode": "hybrid", "llm_backend": "ollama"})
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("connection refused")):
+            ok_down, msg_down = NLUExtractor(config=ollama_cfg).verify_llm_ready()
+        self.assertFalse(ok_down)
+        self.assertIn("not reachable", msg_down)
+
+        # 3. Missing target model must fail; installed target model must succeed
+        class FakeTagsResp:
+            def __init__(self, models):
+                self._models = models
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return json.dumps({"models": self._models}).encode("utf-8")
+
+        with patch("urllib.request.urlopen", return_value=FakeTagsResp([{"name": "other:latest"}])):
+            ok_missing, msg_missing = NLUExtractor(config=ollama_cfg).verify_llm_ready()
+        self.assertFalse(ok_missing)
+        self.assertIn("qwen2.5:3b", msg_missing)
+
+        with patch("urllib.request.urlopen", return_value=FakeTagsResp([{"name": "qwen2.5:3b"}])):
+            ba = BudgetAssistant(config=ollama_cfg)
+            ok_ready, msg_ready = ba.ensure_llm_ready()
+        self.assertTrue(ok_ready)
+        self.assertIn("hybrid", msg_ready)
+
+    def test_multi_source_income_combines_lpa_and_freelancing(self) -> None:
+        from shared.schemas import NLUResult
+
+        prep = self.preprocessor.process(
+            "s1", "my package is 12LPA and additionally i also earn 50K more via freelancing"
+        )
+        rule_res = self.nlu.extract(prep.normalized_text)
+        self.assertEqual(rule_res.intent, "provide_income")
+        self.assertEqual(rule_res.income_amount, 150000.0)
+        self.assertEqual(rule_res.income_operation, "set")
+        self.assertEqual(rule_res.items, [])
+
+        class PartialPackageLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="provide_income",
+                    income_amount=100000.0,
+                    income_operation="set",
+                    items=[],
+                    source="llm",
+                )
+
+        class SummedPackageLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="provide_income",
+                    income_amount=150000.0,
+                    income_operation="set",
+                    items=[],
+                    source="llm",
+                )
+
+        cfg = get_config()
+        for mode_cfg, llm in (
+            (type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"}), PartialPackageLLM()),
+            (type(cfg)(**{**cfg.__dict__, "nlu_mode": "llm"}), SummedPackageLLM()),
+        ):
+            extractor = NLUExtractor(config=mode_cfg, llm_extractor=llm)
+            res = extractor.extract(prep.normalized_text)
+            self.assertEqual(res.intent, "provide_income")
+            self.assertEqual(res.income_amount, 150000.0)
+            self.assertEqual(res.income_operation, "set")
+
 
 if __name__ == "__main__":
     unittest.main()

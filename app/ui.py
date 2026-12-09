@@ -40,6 +40,19 @@ def get_assistant() -> BudgetAssistant:
 
 
 assistant = get_assistant()
+_llm_ok, _llm_status = assistant.ensure_llm_ready()
+if not _llm_ok:
+    st.title("Personal Budget Assistant (Phase I)")
+    st.error(f"Hybrid / LLM mode is required to run this application.\n\n{_llm_status}")
+    st.markdown("Run the pre-flight setup from `RUNBOOK.md`, then refresh this page:")
+    st.code(
+        "ollama serve\n"
+        "ollama pull qwen2.5:3b\n"
+        "# Ensure .env has NLU_MODE=hybrid and OLLAMA_MODEL=qwen2.5:3b",
+        language="bash",
+    )
+    st.cache_resource.clear()
+    st.stop()
 
 if "session_id" not in st.session_state:
     url_sid = st.query_params.get("session")

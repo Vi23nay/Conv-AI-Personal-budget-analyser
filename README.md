@@ -17,30 +17,30 @@
 
 ---
 
-## 2. Setup Instructions
+## 2. Setup Instructions & Startup Runbook
 
-### Local CPU Development Setup
+> **Mandatory Pre-Flight Order:** Follow **[RUNBOOK.md](RUNBOOK.md)** before starting the app. The runtime (`app/ui.py`, `app/cli.py`, `app/api.py`) defaults to **`NLU_MODE=hybrid`** and blocks startup if `NLU_MODE=rule` or if the LLM backend (`ollama` / `transformers`) is unreachable.
+
+### Local CPU / Laptop Setup (`Ollama` + `qwen2.5:3b`)
 ```bash
 python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # Linux / Prayogshala: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+ollama pull qwen2.5:3b
 ```
-
-### Local Laptop LLM Setup (Ollama — e.g., `mistral` or `qwen2.5:3b`)
+Start Ollama in Terminal 1 before launching the app:
 ```bash
-# Start Ollama server in one terminal:
 ollama serve
-# (Optional smaller/faster 4GB-VRAM model): ollama pull qwen2.5:3b
 ```
-In `.env`:
+`.env` / default configuration:
 ```bash
 NLU_MODE=hybrid
-LLM_BACKEND=ollama
+LLM_BACKEND=auto
 OLLAMA_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5:3b
-OLLAMA_TIMEOUT=90.0
+OLLAMA_TIMEOUT=120.0
 ```
 
 ### BITS Prayogshala GPU Setup (`Qwen/Qwen2.5-7B-Instruct`)
@@ -53,7 +53,7 @@ DEVICE=auto
 TORCH_DTYPE=bfloat16
 LOAD_IN_4BIT=false
 ```
-*(If running on a smaller GPU or saving VRAM, set `LOAD_IN_4BIT=true`. For fast deterministic testing without an LLM, set `NLU_MODE=rule`.)*
+*(If running on a smaller GPU or saving VRAM, set `LOAD_IN_4BIT=true`. Interactive entrypoints enforce `hybrid`/`llm`; offline `unittest` and benchmark scripts can still exercise `rule` explicitly.)*
 
 ---
 

@@ -32,6 +32,11 @@ _INCOME_KEYWORDS = (
     "take-home",
     "monthly pay",
     "freelance",
+    "freelancing",
+    "side income",
+    "ctc",
+    "salary package",
+    "pay package",
     "wage",
     "wages",
     "bonus",
@@ -54,6 +59,7 @@ _REVISION_KEYWORDS = (
 
 _ADD_OP_KEYWORDS = (
     "add ",
+    "additionally ",
     "plus ",
     "extra ",
     "more ",
@@ -249,7 +255,7 @@ _SET_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 _ADD_VERB_RE = re.compile(
-    r"\b(?:add|plus|extra|more|another|increase|spent|spend|paid|pay|bought|buy|ordered|order|gave|give|top\s+up|on\s+top)\b",
+    r"\b(?:add|additionally|plus|extra|more|another|increase|spent|spend|paid|pay|bought|buy|ordered|order|gave|give|top\s+up|on\s+top)\b",
     re.IGNORECASE,
 )
 _SUBTRACT_VERB_RE = re.compile(
@@ -413,6 +419,7 @@ class RuleNLUExtractor:
         if not has_numbers and not has_remove:
             return NLUResult(intent="unknown", confidence=0.25, source="rule")
 
+        income_entries: list[tuple[float, OperationType]] = []
         income_amount: Optional[float] = None
         income_op: OperationType = "set"
         items: list[ExtractedItem] = []
@@ -425,9 +432,11 @@ class RuleNLUExtractor:
                 clause, custom_keywords=custom_keywords
             )
             is_third_party_salary = bool(_THIRD_PARTY_SALARY_RE.search(c_lower))
-            has_income_word = any(
-                re.search(rf"\b{re.escape(k)}\b", c_lower) for k in _INCOME_KEYWORDS
-            ) or _has_fuzzy_income_keyword(c_lower, _STOPWORDS)
+            has_income_word = (
+                any(re.search(rf"\b{re.escape(k)}\b", c_lower) for k in _INCOME_KEYWORDS)
+                or bool(re.search(r"\bmy\s+package\b", c_lower))
+                or _has_fuzzy_income_keyword(c_lower, _STOPWORDS)
+            )
             clause_amt, clause_is_pct = _extract_clause_amount(clause)
             is_pct_base_ref = bool(
                 clause_is_pct
@@ -446,8 +455,9 @@ class RuleNLUExtractor:
 
             if is_income_clause:
                 if clause_amt is not None and not clause_is_pct:
-                    income_amount = clause_amt
-                    income_op = _detect_operation(clause, text, is_income=True)
+                    income_entries.append(
+                        (clause_amt, _detect_operation(clause, text, is_income=True))
+                    )
                 continue
 
             if not cats:
@@ -555,6 +565,20 @@ class RuleNLUExtractor:
                             raw_mention=clause,
                         )
                     )
+
+        if len(income_entries) == 1:
+            income_amount, income_op = income_entries[0]
+        elif len(income_entries) >= 2:
+            if all(op == "subtract" for _, op in income_entries):
+                income_amount = round(sum(amt for amt, _ in income_entries), 2)
+                income_op = "subtract"
+            elif all(op == "add" for _, op in income_entries):
+                income_amount = round(sum(amt for amt, _ in income_entries), 2)
+                income_op = "add"
+            else:
+                net = sum(-amt if op == "subtract" else amt for amt, op in income_entries)
+                income_amount = round(max(0.0, net), 2)
+                income_op = "set"
 
         is_revision = any(k in lower for k in _REVISION_KEYWORDS) or bool(
             _SUBTRACT_VERB_RE.search(lower)

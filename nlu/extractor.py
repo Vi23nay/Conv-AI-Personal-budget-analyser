@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+from itertools import combinations
+import json
 import logging
 import re
 import time
+import urllib.error
+import urllib.request
 from typing import Any, Optional
 
 from nlu.llm_extractor import LLMNLUExtractor, OllamaNLUExtractor
@@ -31,6 +35,19 @@ _COMMAND_INTENTS = frozenset(
 
 def _number_appears_in_text(value: float, text_numbers: list[float]) -> bool:
     return any(abs(value - candidate) <= 1e-6 for candidate in text_numbers)
+
+
+def _income_appears_grounded(value: float, text_numbers: list[float]) -> bool:
+    """Allow direct numeric matches or deterministic sums of multiple income components."""
+    if _number_appears_in_text(value, text_numbers):
+        return True
+    if len(text_numbers) > 10:
+        return False
+    for r in range(2, min(4, len(text_numbers)) + 1):
+        for comb in combinations(text_numbers, r):
+            if abs(sum(comb) - value) <= 1e-2:
+                return True
+    return False
 
 
 def _has_cuda_transformers() -> bool:
@@ -74,6 +91,61 @@ class NLUExtractor:
         if backend in {"ollama", "transformers"}:
             return backend
         return "transformers" if _has_cuda_transformers() else "ollama"
+
+    def verify_llm_ready(self, timeout_sec: float = 3.0) -> tuple[bool, str]:
+        """Ensure hybrid/llm mode is configured and the active LLM backend is reachable."""
+        if self.config.nlu_mode not in {"hybrid", "llm"}:
+            return (
+                False,
+                f"NLU_MODE='{self.config.nlu_mode}' is disabled for app runtime. "
+                "Set NLU_MODE=hybrid (or llm) in .env — see RUNBOOK.md.",
+            )
+
+        if self.active_backend == "ollama":
+            tags_url = f"{self.config.ollama_url}/api/tags"
+            try:
+                with urllib.request.urlopen(tags_url, timeout=timeout_sec) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                return (
+                    False,
+                    f"Ollama server is not reachable at {self.config.ollama_url} ({exc}). "
+                    "Start it first with 'ollama serve' (see RUNBOOK.md).",
+                )
+
+            installed = [
+                str(m.get("name") or m.get("model") or "").strip()
+                for m in payload.get("models", [])
+            ]
+            target = self.config.ollama_model
+            expected = {target} if ":" in target else {target, f"{target}:latest"}
+            if not any(name in expected for name in installed):
+                avail = ", ".join(installed) if installed else "none"
+                return (
+                    False,
+                    f"Ollama model '{target}' is not pulled locally (installed: {avail}). "
+                    f"Run 'ollama pull {target}' first (see RUNBOOK.md).",
+                )
+            return True, f"Ready: {self.config.nlu_mode} (ollama:{target})"
+
+        if (
+            importlib.util.find_spec("transformers") is None
+            or importlib.util.find_spec("torch") is None
+        ):
+            return (
+                False,
+                "Transformers backend is selected, but 'torch'/'transformers' are not installed. "
+                "See RUNBOOK.md for BITS Prayogshala GPU setup or set LLM_BACKEND=ollama.",
+            )
+        if self.config.device.lower().startswith("cuda"):
+            import torch
+
+            if not torch.cuda.is_available():
+                return (
+                    False,
+                    "CUDA device was requested for Transformers, but no CUDA GPU is available.",
+                )
+        return True, f"Ready: {self.config.nlu_mode} (transformers:{self.config.model_id})"
 
     def extract(
         self,
@@ -222,14 +294,34 @@ class NLUExtractor:
             if last_asked_category or rule_result.items:
                 llm_result.income_amount = None
 
-        if llm_result.income_amount is None and rule_result.income_amount is not None:
-            llm_result.income_amount = rule_result.income_amount
-            llm_result.income_operation = rule_result.income_operation
-            llm_result.items = [
-                item
-                for item in llm_result.items
-                if not (item.category is None and item.amount == rule_result.income_amount)
-            ]
+        if rule_result.income_amount is not None:
+            if llm_result.income_amount is None:
+                llm_result.income_amount = rule_result.income_amount
+                llm_result.income_operation = rule_result.income_operation
+                llm_result.items = [
+                    item
+                    for item in llm_result.items
+                    if not (item.category is None and item.amount == rule_result.income_amount)
+                ]
+            elif abs(rule_result.income_amount - llm_result.income_amount) > 1e-2:
+                text_nums = [float(m) for m in _NUMBER_TOKEN_RE.findall(normalized_text)]
+                if (
+                    not _number_appears_in_text(rule_result.income_amount, text_nums)
+                    and _income_appears_grounded(rule_result.income_amount, text_nums)
+                ):
+                    llm_result.income_amount = rule_result.income_amount
+                    llm_result.income_operation = rule_result.income_operation
+                    rule_unknown_amts = {r.amount for r in rule_result.items if r.category is None}
+                    llm_result.items = [
+                        item
+                        for item in llm_result.items
+                        if not (
+                            item.category is None
+                            and item.amount is not None
+                            and item.amount not in rule_unknown_amts
+                            and _number_appears_in_text(item.amount, text_nums)
+                        )
+                    ]
 
         text_matched_cats = {
             cat
@@ -358,7 +450,7 @@ class NLUExtractor:
         """Strip any hallucinated numbers from LLM output that do not appear in input text."""
         text_numbers = [float(m) for m in _NUMBER_TOKEN_RE.findall(normalized_text)]
 
-        if result.income_amount is not None and not _number_appears_in_text(
+        if result.income_amount is not None and not _income_appears_grounded(
             result.income_amount, text_numbers
         ):
             logger.warning(

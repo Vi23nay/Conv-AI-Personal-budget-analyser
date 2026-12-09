@@ -268,6 +268,15 @@ class TestEndToEndScenarios(unittest.TestCase):
         self.assertEqual(r2.snapshot.expenses.get("housing"), 10000.0)
         self.assertEqual(r2.snapshot.next_prompt_category, "utilities")
 
+    # Scenario / Edge 13: Multi-source income (LPA + freelancing)
+    def test_multi_source_income_lpa_and_freelancing_e2e(self) -> None:
+        r = self.assistant.handle_turn(
+            "inc-multi",
+            "my package is 12LPA and additionally i also earn 50K more via freelancing",
+        )
+        self.assertEqual(r.nlu_result.intent, "provide_income")
+        self.assertEqual(r.snapshot.income, 150000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,9 +24,14 @@ def main() -> None:
     args = parser.parse_args()
 
     assistant = BudgetAssistant()
+    ok, status_msg = assistant.ensure_llm_ready()
+    if not ok:
+        print(f"[ERROR] Hybrid/LLM mode required: {status_msg}", file=sys.stderr)
+        sys.exit(1)
+
     print("=" * 64)
     print("Personal Budget Assistant (Phase I) — Type 'help' or 'quit'")
-    print(f"Session ID: {args.session_id} | NLU Mode: {assistant.config.nlu_mode}")
+    print(f"Session ID: {args.session_id} | NLU Mode: {assistant.config.nlu_mode} ({status_msg})")
     print("=" * 64)
 
     while True:

@@ -31,6 +31,10 @@ class BudgetAssistant:
         )
         self.responder = ResponseGenerator(taxonomy=self.taxonomy)
 
+    def ensure_llm_ready(self) -> tuple[bool, str]:
+        """Verify hybrid/llm mode and LLM backend readiness for interactive runtimes."""
+        return self.nlu.verify_llm_ready()
+
     def handle_turn(self, session_id: str, user_text: str) -> AssistantResponse:
         """Process one user turn through Preprocessing -> NLU -> Dialogue -> Engine -> Responder."""
         preprocessed = self.preprocessor.process(session_id=session_id, raw_text=user_text)

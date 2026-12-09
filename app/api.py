@@ -28,7 +28,7 @@ def get_assistant() -> BudgetAssistant:
 
 def build_fastapi_app() -> Any:
     """Create a FastAPI ASGI app if fastapi & pydantic are installed."""
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException
     from pydantic import BaseModel, Field
 
     class ChatRequest(BaseModel):
@@ -45,9 +45,16 @@ def build_fastapi_app() -> Any:
     )
 
     @fastapi_app.get("/health")
-    def health() -> dict[str, str]:
-        cfg = get_config()
-        return {"status": "ok", "nlu_mode": cfg.nlu_mode, "model_id": cfg.model_id}
+    def health() -> dict[str, Any]:
+        assistant = get_assistant()
+        ok, status_msg = assistant.ensure_llm_ready()
+        return {
+            "status": "ok" if ok else "degraded",
+            "llm_ready": ok,
+            "llm_status": status_msg,
+            "nlu_mode": assistant.config.nlu_mode,
+            "model_id": assistant.config.model_id,
+        }
 
     @fastapi_app.get("/profiles")
     def profiles() -> dict[str, Any]:
@@ -59,11 +66,19 @@ def build_fastapi_app() -> Any:
 
     @fastapi_app.post("/chat")
     def chat(req: ChatRequest) -> dict[str, Any]:
-        return get_assistant().handle_turn(req.session_id, req.message).to_dict()
+        assistant = get_assistant()
+        ok, status_msg = assistant.ensure_llm_ready()
+        if not ok:
+            raise HTTPException(status_code=503, detail=f"Hybrid/LLM mode required: {status_msg}")
+        return assistant.handle_turn(req.session_id, req.message).to_dict()
 
     @fastapi_app.post("/reset")
     def reset(req: ResetRequest) -> dict[str, Any]:
-        return get_assistant().reset_session(req.session_id).to_dict()
+        assistant = get_assistant()
+        ok, status_msg = assistant.ensure_llm_ready()
+        if not ok:
+            raise HTTPException(status_code=503, detail=f"Hybrid/LLM mode required: {status_msg}")
+        return assistant.reset_session(req.session_id).to_dict()
 
     return fastapi_app
 
@@ -94,10 +109,13 @@ class _FallbackHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         assistant = get_assistant()
         if self.path == "/health":
+            ok, status_msg = assistant.ensure_llm_ready()
             self._send_json(
-                200,
+                200 if ok else 503,
                 {
-                    "status": "ok",
+                    "status": "ok" if ok else "degraded",
+                    "llm_ready": ok,
+                    "llm_status": status_msg,
                     "nlu_mode": assistant.config.nlu_mode,
                     "model_id": assistant.config.model_id,
                 },
@@ -116,6 +134,11 @@ class _FallbackHandler(BaseHTTPRequestHandler):
         assistant = get_assistant()
         payload = self._read_json()
         session_id = str(payload.get("session_id", "api-default"))
+        if self.path in {"/chat", "/reset"}:
+            ok, status_msg = assistant.ensure_llm_ready()
+            if not ok:
+                self._send_json(503, {"error": f"Hybrid/LLM mode required: {status_msg}"})
+                return
         if self.path == "/chat":
             message = str(payload.get("message", ""))
             result = assistant.handle_turn(session_id, message)
@@ -130,6 +153,10 @@ class _FallbackHandler(BaseHTTPRequestHandler):
 
 def run_server() -> None:
     cfg = get_config()
+    ok, status_msg = get_assistant().ensure_llm_ready()
+    if not ok:
+        print(f"[ERROR] Hybrid/LLM mode required: {status_msg}", file=sys.stderr)
+        sys.exit(1)
     if app is not None:
         import uvicorn
 

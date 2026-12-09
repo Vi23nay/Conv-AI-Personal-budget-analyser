@@ -60,12 +60,12 @@ def get_config() -> AppConfig:
         db_path = BASE_DIR / db_path
 
     return AppConfig(
-        nlu_mode=os.getenv("NLU_MODE", "rule").strip().lower(),
+        nlu_mode=os.getenv("NLU_MODE", "hybrid").strip().lower(),
         llm_backend=os.getenv("LLM_BACKEND", "auto").strip().lower(),
         model_id=os.getenv("MODEL_ID", "Qwen/Qwen2.5-7B-Instruct").strip(),
         ollama_url=os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").strip().rstrip("/"),
-        ollama_model=os.getenv("OLLAMA_MODEL", "mistral").strip(),
-        ollama_timeout=float(os.getenv("OLLAMA_TIMEOUT", "90.0")),
+        ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip(),
+        ollama_timeout=float(os.getenv("OLLAMA_TIMEOUT", "120.0")),
         device=os.getenv("DEVICE", "auto").strip(),
         torch_dtype=os.getenv("TORCH_DTYPE", "bfloat16").strip(),
         load_in_4bit=_as_bool(os.getenv("LOAD_IN_4BIT"), default=False),
