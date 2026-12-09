@@ -10,10 +10,10 @@
 
 | Member | Module | Key Files | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Vinay Singh** *(PR #1)* | NLU & Open-Source LLM Extractor | `nlu/extractor.py`, `nlu/llm_extractor.py`, `nlu/rule_extractor.py`, `nlu/taxonomy.py`, `data/taxonomy.json`, `scripts/benchmark_nlu.py` | Intent & entity extraction via `Qwen2.5` (few-shot + JSON schema) with fuzzy typo tolerance, number-grounding checks, and rule fallback |
-| **Abhishek Tiwari** *(PR #2)* | Budget Engine, Advisor & Data | `engine/calculator.py`, `engine/advisor.py`, `data/budget_rules.json`, `data/synthetic_profiles.json`, `tests/test_e2e_scenarios.py` | Deterministic budget math, 50/30/20 policy alerts, synthetic profiles/rules (`seed=42`), and E2E scenario suite |
-| **Shubham Agarwal** *(PR #3)* | Dialogue Manager & Persistence | `dialogue/state_manager.py`, `dialogue/policy.py`, `dialogue/storage.py` | Multi-turn context tracking, missing-category slot filling, category clarification + custom keyword learning, `undo`/new-month `reset`, SQLite persistence |
-| **Sukriti Sukhija** *(PR #4)* | Interface, Preprocessing & Responder | `app/preprocessor.py`, `app/responder.py`, `app/orchestrator.py`, `app/api.py`, `app/ui.py`, `app/cli.py` | Input sanitization/currency normalization (`₹15k`, `1 Lakh`, `20Rs fuel`), REST API, interactive Streamlit UI, CLI, and response formatting |
+| **Vinay Singh** | NLU & Open-Source LLM Extractor | `nlu/extractor.py`, `nlu/llm_extractor.py`, `nlu/rule_extractor.py`, `nlu/taxonomy.py`, `data/taxonomy.json`, `scripts/benchmark_nlu.py` | Intent & entity extraction via `Qwen2.5` (few-shot + JSON schema) with fuzzy typo tolerance, number-grounding checks, and rule fallback |
+| **Abhishek Tiwari** | Budget Engine, Advisor & Data | `engine/calculator.py`, `engine/advisor.py`, `data/budget_rules.json`, `data/synthetic_profiles.json`, `tests/test_e2e_scenarios.py` | Deterministic budget math, 50/30/20 policy alerts, synthetic profiles/rules (`seed=42`), and E2E scenario suite |
+| **Shubham Agarwal** | Dialogue Manager & Persistence | `dialogue/state_manager.py`, `dialogue/policy.py`, `dialogue/storage.py` | Multi-turn context tracking, missing-category slot filling, category clarification + custom keyword learning, `undo`/new-month `reset`, SQLite persistence |
+| **Sukriti Sukhija** | Interface, Preprocessing & Responder | `app/preprocessor.py`, `app/responder.py`, `app/orchestrator.py`, `app/api.py`, `app/ui.py`, `app/cli.py` | Input sanitization/currency normalization (`₹15k`, `1 Lakh`, `20Rs fuel`), REST API, interactive Streamlit UI, CLI, and response formatting |
 
 ---
 
