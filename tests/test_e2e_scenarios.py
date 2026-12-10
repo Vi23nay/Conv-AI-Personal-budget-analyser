@@ -276,6 +276,92 @@ class TestEndToEndScenarios(unittest.TestCase):
         )
         self.assertEqual(r.nlu_result.intent, "provide_income")
         self.assertEqual(r.snapshot.income, 150000.0)
+        self.assertEqual(r.snapshot.income_sources, {"salary": 100000.0, "freelance": 50000.0})
+
+    def test_salary_stocks_freelance_are_separate_sources_e2e(self) -> None:
+        response = self.assistant.handle_turn(
+            "income-breakdown", "Salary 60k, stocks 10k, freelance 20k"
+        )
+        self.assertEqual(response.snapshot.income, 90000.0)
+        self.assertEqual(
+            response.snapshot.income_sources,
+            {"salary": 60000.0, "stocks": 10000.0, "freelance": 20000.0},
+        )
+        self.assertIn("Stocks: INR 10,000", response.reply_text)
+
+    def test_hi_after_new_month_reset_is_greeting_not_second_reset(self) -> None:
+        from nlu.extractor import NLUExtractor
+        from shared.schemas import NLUResult
+
+        class StaleResetLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(intent="reset", confidence=0.9, source="llm")
+
+        session_id = "hi-after-reset"
+        self.assistant.handle_turn(session_id, "Salary 60000")
+        self.assistant.reset_session(session_id)
+
+        base_config = self.assistant.config
+        hybrid_config = type(base_config)(**{**base_config.__dict__, "nlu_mode": "hybrid"})
+        self.assistant.nlu = NLUExtractor(
+            config=hybrid_config,
+            taxonomy=self.assistant.taxonomy,
+            llm_extractor=StaleResetLLM(),
+        )
+        response = self.assistant.handle_turn(session_id, "Hi")
+
+        state = self.assistant.get_state(session_id)
+        self.assertEqual(response.nlu_result.intent, "greet")
+        self.assertEqual(state.income, 0.0)
+        self.assertIn("Hi", [turn["text"] for turn in state.recent_turns if turn["role"] == "user"])
+
+    def test_annual_utilities_cost_updates_expense_not_salary(self) -> None:
+        session_id = "annual-utilities-expense"
+        self.assistant.handle_turn(session_id, "Salary 60000")
+        response = self.assistant.handle_turn(
+            session_id, "My utilities cost around 3 lakhs per year"
+        )
+        self.assertEqual(response.snapshot.income, 60000.0)
+        self.assertEqual(response.snapshot.expenses.get("utilities"), 25000.0)
+        self.assertIn("utilities", response.snapshot.expenses)
+
+    def test_rental_income_and_paid_rent_are_recorded_separately(self) -> None:
+        session_id = "rental-income-vs-housing-expense"
+        self.assistant.handle_turn(session_id, "Income 200000, stocks 20000")
+        response = self.assistant.handle_turn(
+            session_id,
+            "I get a rent of 30k from my another house. And i pay 20k for rent",
+        )
+        self.assertEqual(response.snapshot.income, 250000.0)
+        self.assertEqual(response.snapshot.income_sources.get("rental"), 30000.0)
+        self.assertEqual(response.snapshot.income_sources.get("salary"), 200000.0)
+        self.assertEqual(response.snapshot.income_sources.get("stocks"), 20000.0)
+        self.assertEqual(response.snapshot.expenses.get("housing"), 20000.0)
+
+    def test_weekly_restaurant_and_entertainment_costs_roll_up_monthly(self) -> None:
+        session_id = "weekly-going-out"
+        response = self.assistant.handle_turn(
+            session_id,
+            "I go out mostly once a week and i spend around 2k in restaurants "
+            "and 3k for comedy shows/movies etc.",
+        )
+        self.assertAlmostEqual(
+            response.snapshot.expenses.get("dining_entertainment", 0.0),
+            5000.0 * 4.0,
+            places=2,
+        )
+        self.assertIn("4 weeks per month", response.reply_text)
+
+    def test_daily_coffee_cost_rolls_up_monthly(self) -> None:
+        response = self.assistant.handle_turn(
+            "daily-coffee", "I spend 500 every day on coffee"
+        )
+        self.assertAlmostEqual(
+            response.snapshot.expenses.get("dining_entertainment", 0.0),
+            500.0 * 30.0,
+            places=2,
+        )
+        self.assertIn("30 days per month", response.reply_text)
 
 
 if __name__ == "__main__":

@@ -170,6 +170,48 @@ _SINGLE_INCOME_TERMS = (
     "wages",
 )
 
+_STOCK_SPEND_RE = re.compile(
+    r"\b(?:buy|bought|purchase|purchased|invest|invested|investing|"
+    r"allocate|allocated|add|put|sip)\b",
+    re.IGNORECASE,
+)
+
+
+def _income_source_for_clause(clause_lower: str) -> Optional[str]:
+    """Return the named income source in a clause, defaulting generic income to salary."""
+    if re.search(r"\b(?:freelance|freelancing|freelancer|contracting)\b", clause_lower):
+        return "freelance"
+    if re.search(
+        r"\b(?:stocks?|shares?|dividends?|capital\s+gains?|stock\s+returns?)\b",
+        clause_lower,
+    ):
+        return "stocks"
+    if re.search(r"\b(?:rental\s+income|rent\s+income|income\s+from\s+rent)\b", clause_lower):
+        return "rental"
+    if re.search(
+        r"\b(?:get|got|receive|received|earn|earned|collect|collected)\b"
+        r"[^,;&.]{0,80}\b(?:rent|rental)\b",
+        clause_lower,
+    ):
+        return "rental"
+    if re.search(r"\bbusiness\s+(?:income|earnings|revenue)\b|\bincome\s+from\s+business\b", clause_lower):
+        return "business"
+    if re.search(r"\bbonus(?:es)?\b", clause_lower):
+        return "bonus"
+    if re.search(r"\bstipend\b", clause_lower):
+        return "stipend"
+    if re.search(r"\bpension\b", clause_lower):
+        return "pension"
+    if re.search(r"\binterest\s+(?:income|earned|earnings)\b", clause_lower):
+        return "interest"
+    if (
+        any(re.search(rf"\b{re.escape(k)}\b", clause_lower) for k in _INCOME_KEYWORDS)
+        or re.search(r"\bmy\s+package\b", clause_lower)
+        or _has_fuzzy_income_keyword(clause_lower, _STOPWORDS)
+    ):
+        return "salary"
+    return None
+
 
 def _has_fuzzy_income_keyword(clause_lower: str, skip_words: set[str]) -> bool:
     """Detect misspelled income terms (e.g., 'salry' -> 'salary')."""
@@ -420,6 +462,7 @@ class RuleNLUExtractor:
             return NLUResult(intent="unknown", confidence=0.25, source="rule")
 
         income_entries: list[tuple[float, OperationType]] = []
+        income_source_entries: dict[str, list[tuple[float, OperationType]]] = {}
         income_amount: Optional[float] = None
         income_op: OperationType = "set"
         items: list[ExtractedItem] = []
@@ -428,6 +471,7 @@ class RuleNLUExtractor:
         prev_expense_op: Optional[OperationType] = None
         for clause in clauses:
             c_lower = clause.lower()
+            income_source = _income_source_for_clause(c_lower)
             cats = self.taxonomy.find_all_categories(
                 clause, custom_keywords=custom_keywords
             )
@@ -446,18 +490,21 @@ class RuleNLUExtractor:
                     or last_referenced_category
                 )
             )
+            stock_purchase = income_source == "stocks" and bool(_STOCK_SPEND_RE.search(c_lower))
             is_income_clause = (
-                has_income_word
-                and not cats
+                (income_source is not None or has_income_word)
+                and (not cats or income_source is not None)
                 and not is_third_party_salary
                 and not is_pct_base_ref
+                and not stock_purchase
             )
 
             if is_income_clause:
                 if clause_amt is not None and not clause_is_pct:
-                    income_entries.append(
-                        (clause_amt, _detect_operation(clause, text, is_income=True))
-                    )
+                    operation = _detect_operation(clause, text, is_income=True)
+                    income_entries.append((clause_amt, operation))
+                    source = income_source or "salary"
+                    income_source_entries.setdefault(source, []).append((clause_amt, operation))
                 continue
 
             if not cats:
@@ -580,6 +627,9 @@ class RuleNLUExtractor:
                 income_amount = round(max(0.0, net), 2)
                 income_op = "set"
 
+        income_sources: dict[str, float] = {}
+        for source, entries in income_source_entries.items():
+            income_sources[source] = round(sum(amount for amount, _ in entries), 2)
         is_revision = any(k in lower for k in _REVISION_KEYWORDS) or bool(
             _SUBTRACT_VERB_RE.search(lower)
         )
@@ -601,6 +651,7 @@ class RuleNLUExtractor:
             intent=intent,
             income_amount=income_amount,
             income_operation=income_op,
+            income_sources=income_sources,
             items=items,
             confidence=confidence,
             source="rule",

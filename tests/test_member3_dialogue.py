@@ -66,6 +66,31 @@ class TestMember3Dialogue(unittest.TestCase):
         self.assertEqual(reopened.income, 70000.0)
         self.assertEqual(reopened.expenses.get("housing"), 20000.0)
 
+    def test_multiple_income_sources_persist_update_and_undo(self) -> None:
+        state1, _ = self._run("income-sources", "Salary 60k, stocks 10k, freelance 20k")
+        self.assertEqual(state1.income, 90000.0)
+        self.assertEqual(
+            state1.income_sources,
+            {"salary": 60000.0, "stocks": 10000.0, "freelance": 20000.0},
+        )
+
+        reopened = SessionStore(db_path=self.db_path).load("income-sources")
+        self.assertEqual(reopened.income_sources, state1.income_sources)
+
+        state2, _ = self._run("income-sources", "Update stock dividends to 12k")
+        self.assertEqual(state2.income, 92000.0)
+        self.assertEqual(state2.income_sources["stocks"], 12000.0)
+
+        state3, _ = self._run("income-sources", "undo")
+        self.assertEqual(state3.income, 90000.0)
+        self.assertEqual(state3.income_sources, state1.income_sources)
+
+    def test_old_scalar_income_session_migrates_to_salary_source(self) -> None:
+        from shared.schemas import DialogueState
+
+        migrated = DialogueState.from_dict({"session_id": "legacy-income", "income": 65000})
+        self.assertEqual(migrated.income_sources, {"salary": 65000.0})
+
     def test_clarification_flow_learns_custom_keyword_and_category(self) -> None:
         self._run("clar-1", "Salary 60000, rent 18000")
         s1, snap1 = self._run("clar-1", "spent 1200 on pet supplies")

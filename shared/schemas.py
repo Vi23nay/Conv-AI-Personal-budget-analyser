@@ -64,23 +64,27 @@ class NLUResult:
     income_amount: Optional[float] = None
     income_operation: OperationType = "set"
     items: list[ExtractedItem] = field(default_factory=list)
+    income_sources: dict[str, float] = field(default_factory=dict)
     profile_name: Optional[str] = None
     confidence: float = 0.0
     source: Literal["llm", "rule_fallback", "rule"] = "rule"
     latency_ms: float = 0.0
     error_reason: Optional[str] = None
+    frequency_note: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "intent": self.intent,
             "income_amount": self.income_amount,
             "income_operation": self.income_operation,
+            "income_sources": dict(self.income_sources),
             "items": [item.to_dict() for item in self.items],
             "profile_name": self.profile_name,
             "confidence": self.confidence,
             "source": self.source,
             "latency_ms": round(self.latency_ms, 2),
             "error_reason": self.error_reason,
+            "frequency_note": self.frequency_note,
         }
 
 
@@ -91,6 +95,7 @@ class DialogueState:
     session_id: str
     turn_count: int = 0
     income: float = 0.0
+    income_sources: dict[str, float] = field(default_factory=dict)
     expenses: dict[str, float] = field(default_factory=dict)
     required_categories: list[str] = field(
         default_factory=lambda: ["housing", "utilities", "groceries", "transport"]
@@ -108,10 +113,20 @@ class DialogueState:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "DialogueState":
+        income = float(payload.get("income", 0.0))
+        income_sources = {
+            str(k): float(v)
+            for k, v in (payload.get("income_sources") or {}).items()
+        }
+        # Older saved sessions only stored a scalar total; treat it as salary so
+        # adding other sources later preserves the existing budget value.
+        if not income_sources and income > 0:
+            income_sources = {"salary": income}
         return cls(
             session_id=payload["session_id"],
             turn_count=int(payload.get("turn_count", 0)),
-            income=float(payload.get("income", 0.0)),
+            income=income,
+            income_sources=income_sources,
             expenses={k: float(v) for k, v in payload.get("expenses", {}).items()},
             required_categories=list(
                 payload.get(
@@ -145,6 +160,7 @@ class BudgetSnapshot:
     pending_clarification: Optional[dict[str, Any]] = None
     custom_keywords: dict[str, str] = field(default_factory=dict)
     show_summary: bool = True
+    income_sources: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

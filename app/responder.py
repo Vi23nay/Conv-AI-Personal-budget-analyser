@@ -7,8 +7,8 @@ from shared.schemas import BudgetReport, BudgetSnapshot, NLUResult
 
 _HELP_TEXT = (
     "Here is how you can interact with the **Personal Budget Assistant**:  \n"
-    "- **Share income:** `'I get 30k'`, `'My monthly salary is 65000'`, `'Income 1.2L'`, or `'Salary 25 LPA'` (annual pay is converted to monthly)  \n"
-    "- **Add expenses (amounts, shorthand, or %):** `'Rent is 18k, 20Rs fuel, groceries 6000'` or `'15% of income for rent'`  \n"
+    "- **Track multiple income sources:** `'Salary 60k, stocks 10k, freelance 20k'`; also supports `'I get 30k'` and `'Salary 25 LPA'` (annual pay is converted to monthly)  \n"
+    "- **Add expenses (amounts, shorthand, recurring, or %):** `'Rent is 18k, groceries 6000'`, `'500 every day on coffee'`, `'2k per week on restaurants'`, or `'15% of income for rent'`. Daily/weekly amounts are converted to monthly averages.  \n"
     "- **Revise or remove:** `'Change rent to 20000'`, `'Add 1500 to groceries'`, `'Remove dining'`  \n"
     "- **Custom items & clarification:** If you enter `'spent 1200 on pet food'`, I will ask which category to assign (or create a custom category and remember the keyword!).  \n"
     "- **Inspect & manage:** `'current budget'`, `'categories'`, `'missing'`, `'undo'`, or `'reset for new month'`"
@@ -53,6 +53,69 @@ class ResponseGenerator:
             f"Which category should I record it under (e.g., {suggestions}, or a custom category name), or say `'skip'`?"
         )
 
+    def _format_calculation_breakdown(
+        self, snapshot: BudgetSnapshot, report: BudgetReport
+    ) -> str:
+        """Show concise arithmetic behind the monthly totals and percentages."""
+        lines = ["**Calculation details:**"]
+        sources = {
+            source: amount
+            for source, amount in snapshot.income_sources.items()
+            if amount > 0
+        }
+        if sources and abs(sum(sources.values()) - report.total_income) < 0.02:
+            income_terms = [
+                f"{source.replace('_', ' ').title()} INR {amount:,.2f}"
+                for source, amount in sorted(sources.items())
+            ]
+            income_formula = " + ".join(income_terms)
+        else:
+            income_formula = f"INR {report.total_income:,.2f}"
+        lines.append(
+            f"- **Monthly income:** {income_formula} = INR {report.total_income:,.2f}."
+        )
+
+        expense_terms = [
+            f"{self.taxonomy.display_name(category)} INR {amount:,.2f}"
+            for category, amount in sorted(snapshot.expenses.items())
+            if amount > 0
+        ]
+        expense_formula = " + ".join(expense_terms) if expense_terms else "INR 0.00"
+        lines.append(
+            f"- **Monthly expenses:** {expense_formula} = INR {report.total_expenses:,.2f}."
+        )
+        balance_label = "surplus" if report.net_balance >= 0 else "deficit"
+        lines.append(
+            f"- **Net balance:** INR {report.total_income:,.2f} income - "
+            f"INR {report.total_expenses:,.2f} expenses = "
+            f"INR {abs(report.net_balance):,.2f} {balance_label}."
+        )
+
+        if report.total_income > 0:
+            planned_savings = report.category_breakdown.get("savings")
+            planned_savings_amount = planned_savings.amount if planned_savings else 0.0
+            unallocated_surplus = max(report.net_balance, 0.0)
+            lines.append(
+                f"- **Savings rate:** (planned savings INR {planned_savings_amount:,.2f} + "
+                f"unallocated surplus INR {unallocated_surplus:,.2f}) / "
+                f"income INR {report.total_income:,.2f} * 100 = "
+                f"{report.savings_rate_pct:.1f}%."
+            )
+            for category, metric in report.category_breakdown.items():
+                lines.append(
+                    f"- **{self.taxonomy.display_name(category)} share of income:** "
+                    f"INR {metric.amount:,.2f} / INR {report.total_income:,.2f} * 100 "
+                    f"= {metric.pct_of_income:.1f}%."
+                )
+            for bucket in ("needs", "wants", "savings"):
+                amount = report.bucket_totals.get(bucket, 0.0)
+                percentage = report.bucket_percentages.get(bucket, 0.0)
+                lines.append(
+                    f"- **{bucket.title()} bucket:** INR {amount:,.2f} / "
+                    f"INR {report.total_income:,.2f} income * 100 = {percentage:.1f}%."
+                )
+        return "  \n".join(lines)
+
     def generate(
         self,
         nlu: NLUResult,
@@ -85,6 +148,8 @@ class ResponseGenerator:
 
         if snapshot.warnings:
             sections.append("Note: " + " ".join(snapshot.warnings))
+        if nlu.frequency_note:
+            sections.append(nlu.frequency_note)
 
         if snapshot.show_summary and (report.total_income > 0 or report.total_expenses > 0):
             balance_label = "Surplus" if report.net_balance >= 0 else "Deficit"
@@ -105,6 +170,12 @@ class ResponseGenerator:
                     for cat, metric in report.category_breakdown.items()
                 ]
                 lines.append("- **Categories:** " + "; ".join(cat_parts))
+            if snapshot.income_sources:
+                source_parts = [
+                    f"{source.replace('_', ' ').title()}: INR {amount:,.0f}"
+                    for source, amount in sorted(snapshot.income_sources.items())
+                ]
+                lines.append("- **Income sources:** " + "; ".join(source_parts))
             if report.total_income > 0 and report.bucket_percentages:
                 lines.append(
                     "- **50/30/20 Split:** "
@@ -118,6 +189,7 @@ class ResponseGenerator:
                 lines.append("- **Recommendation:** " + report.recommendations[0])
 
             sections.append("  \n".join(lines))
+            sections.append(self._format_calculation_breakdown(snapshot, report))
 
         if snapshot.pending_clarification:
             sections.append(self._format_clarification_prompt(snapshot.pending_clarification))

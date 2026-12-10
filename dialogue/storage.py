@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 from shared.config import get_config
 from shared.schemas import DialogueState
@@ -23,8 +25,18 @@ class SessionStore:
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(str(self.db_path))
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """Use a transactional connection and always release its file handle."""
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -38,7 +50,7 @@ class SessionStore:
 
     def load(self, session_id: str) -> DialogueState:
         """Load existing session state or return a fresh DialogueState."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT state_json FROM sessions WHERE session_id = ?",
                 (session_id,),
@@ -52,7 +64,7 @@ class SessionStore:
         """Persist the current DialogueState to SQLite."""
         now = datetime.now(timezone.utc).isoformat()
         serialized = json.dumps(state.to_dict())
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO sessions (session_id, state_json, updated_at)
@@ -67,13 +79,13 @@ class SessionStore:
 
     def delete(self, session_id: str) -> None:
         """Remove a session from storage."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
             conn.commit()
 
     def list_sessions(self) -> list[str]:
         """Return all stored session IDs ordered by most recently updated."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT session_id FROM sessions ORDER BY updated_at DESC"
             ).fetchall()

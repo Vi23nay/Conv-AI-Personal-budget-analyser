@@ -13,13 +13,32 @@ import urllib.request
 from typing import Any, Optional
 
 from nlu.llm_extractor import LLMNLUExtractor, OllamaNLUExtractor
-from nlu.rule_extractor import RuleNLUExtractor
+from nlu.rule_extractor import RuleNLUExtractor, _income_source_for_clause, _split_clauses
 from nlu.taxonomy import CategoryTaxonomy
 from shared.config import AppConfig, get_config
 from shared.schemas import NLUResult
 
 logger = logging.getLogger(__name__)
 _NUMBER_TOKEN_RE = re.compile(r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)")
+_DAILY_FREQUENCY_RE = re.compile(
+    r"\b(?:(?P<count>\d+(?:\.\d+)?(?=\s*times?\b)|once|twice|thrice|one|two|three|four)\s*"
+    r"(?:times?\s*)?(?:a|per|each)\s+day|daily|every\s+day|per\s+day)\b",
+    re.IGNORECASE,
+)
+_WEEKLY_FREQUENCY_RE = re.compile(
+    r"\b(?:(?P<count>\d+(?:\.\d+)?(?=\s*times?\b)|once|twice|thrice|one|two|three|four)\s*"
+    r"(?:times?\s*)?(?:a|per|each)\s+week|weekly|every\s+week|per\s+week)\b",
+    re.IGNORECASE,
+)
+_FREQUENCY_COUNTS = {
+    "once": 1.0,
+    "one": 1.0,
+    "twice": 2.0,
+    "two": 2.0,
+    "thrice": 3.0,
+    "three": 3.0,
+    "four": 4.0,
+}
 _COMMAND_INTENTS = frozenset(
     {
         "reset",
@@ -91,6 +110,81 @@ class NLUExtractor:
         if backend in {"ollama", "transformers"}:
             return backend
         return "transformers" if _has_cuda_transformers() else "ollama"
+
+    @staticmethod
+    def _normalize_recurring_amounts(result: NLUResult, text: str) -> NLUResult:
+        """Convert explicitly recurring daily/weekly amounts to monthly estimates."""
+
+        def _frequency(text_part: str) -> float | None:
+            daily_matches = list(_DAILY_FREQUENCY_RE.finditer(text_part))
+            weekly_matches = list(_WEEKLY_FREQUENCY_RE.finditer(text_part))
+            matches = [(m, "daily") for m in daily_matches] + [
+                (m, "weekly") for m in weekly_matches
+            ]
+            if not matches:
+                return None
+            match, period = max(matches, key=lambda pair: pair[0].start())
+            count_text = match.group("count")
+            if count_text:
+                occurrences = _FREQUENCY_COUNTS.get(count_text.lower())
+                if occurrences is None:
+                    occurrences = float(count_text)
+            else:
+                occurrences = 1.0
+            if period == "daily":
+                multiplier = occurrences * 30.0
+            else:
+                multiplier = occurrences * 4.0
+            return multiplier
+
+        global_frequency = _frequency(text)
+        if not global_frequency:
+            return result
+        global_multiplier = global_frequency
+        changed = False
+        for item in result.items:
+            if item.amount is not None and not item.is_percentage and item.operation != "remove":
+                item.amount = round(item.amount * global_multiplier, 2)
+                changed = True
+
+        if result.income_sources:
+            source_clauses = _split_clauses(text)
+            scaled_sources: dict[str, float] = {}
+            for source, amount in result.income_sources.items():
+                matching_clauses = [
+                    clause
+                    for clause in source_clauses
+                    if _income_source_for_clause(clause.lower()) == source
+                ]
+                source_frequency = next(
+                    (
+                        frequency
+                        for clause in reversed(matching_clauses)
+                        if (frequency := _frequency(clause)) is not None
+                    ),
+                    None,
+                )
+                if (
+                    source_frequency is None
+                    and not matching_clauses
+                    and len(result.income_sources) == 1
+                ):
+                    source_frequency = global_frequency
+                source_multiplier = source_frequency if source_frequency is not None else 1.0
+                scaled_sources[source] = round(amount * source_multiplier, 2)
+                changed = changed or source_multiplier != 1.0
+            result.income_sources = scaled_sources
+            result.income_amount = round(sum(scaled_sources.values()), 2)
+        elif result.income_amount is not None:
+            result.income_amount = round(result.income_amount * global_multiplier, 2)
+            changed = True
+
+        if changed:
+            result.frequency_note = (
+                "Converted recurring daily/weekly amounts to monthly estimates "
+                "(30 days per month; 4 weeks per month)."
+            )
+        return result
 
     def verify_llm_ready(self, timeout_sec: float = 3.0) -> tuple[bool, str]:
         """Ensure hybrid/llm mode is configured and the active LLM backend is reachable."""
@@ -200,7 +294,7 @@ class NLUExtractor:
                         if fallback.intent != "unknown":
                             fallback.source = "rule_fallback"
                             fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
-                            return fallback
+                            return self._normalize_recurring_amounts(fallback, normalized_text)
                     elif (
                         not has_num
                         and result.intent not in _COMMAND_INTENTS
@@ -217,9 +311,9 @@ class NLUExtractor:
                         if fallback.intent == "clarify_category":
                             fallback.source = "rule_fallback"
                             fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
-                            return fallback
+                            return self._normalize_recurring_amounts(fallback, normalized_text)
                 result.latency_ms = (time.perf_counter() - t0) * 1000.0
-                return result
+                return self._normalize_recurring_amounts(result, normalized_text)
             except Exception as exc:
                 logger.info("Using rule fallback after LLM error: %s", exc)
                 fallback = self.rule_extractor.extract(
@@ -232,7 +326,7 @@ class NLUExtractor:
                 fallback.source = "rule_fallback"
                 fallback.error_reason = str(exc)
                 fallback.latency_ms = (time.perf_counter() - t0) * 1000.0
-                return fallback
+                return self._normalize_recurring_amounts(fallback, normalized_text)
 
         result = self.rule_extractor.extract(
             normalized_text,
@@ -242,7 +336,7 @@ class NLUExtractor:
             custom_keywords=custom_keywords,
         )
         result.latency_ms = (time.perf_counter() - t0) * 1000.0
-        return result
+        return self._normalize_recurring_amounts(result, normalized_text)
 
     def _merge_rule_safety_net(
         self,
@@ -290,9 +384,56 @@ class NLUExtractor:
             rule_result.source = llm_result.source
             return rule_result
 
+        if llm_result.intent in {"reset", "undo"} and rule_result.intent not in {"reset", "undo"}:
+            # Destructive actions must be present in the current user turn. Do not
+            # let the LLM replay a reset/undo mentioned in recent conversation context.
+            rule_result.source = llm_result.source
+            return rule_result
+
+        if rule_result.income_sources:
+            # The deterministic parser identifies source names and grounds each
+            # amount to the user's text; use it to normalize LLM output.
+            llm_result.income_sources = dict(rule_result.income_sources)
+            llm_result.income_amount = rule_result.income_amount
+            llm_result.income_operation = rule_result.income_operation
+            income_values = set(rule_result.income_sources.values())
+            if rule_result.income_amount is not None:
+                income_values.add(rule_result.income_amount)
+            llm_result.items = [
+                item
+                for item in llm_result.items
+                if not (
+                    (item.category is None and item.amount in income_values)
+                    or (
+                        item.category == "savings"
+                        and item.amount == rule_result.income_sources.get("stocks")
+                    )
+                )
+            ]
+
+            rental_income = rule_result.income_sources.get("rental")
+            rule_housing_amounts = {
+                item.amount
+                for item in rule_result.items
+                if item.category == "housing" and item.amount is not None
+            }
+            if rental_income is not None and rule_housing_amounts:
+                # Rent received from another property is income, not another
+                # housing expense. Keep any separately parsed rent payment.
+                llm_result.items = [
+                    item
+                    for item in llm_result.items
+                    if not (
+                        item.category == "housing"
+                        and item.amount == rental_income
+                        and item.amount not in rule_housing_amounts
+                    )
+                ]
+
         if llm_result.income_amount is not None and rule_result.income_amount is None:
             if last_asked_category or rule_result.items:
                 llm_result.income_amount = None
+                llm_result.income_sources = {}
 
         if rule_result.income_amount is not None:
             if llm_result.income_amount is None:
@@ -439,6 +580,7 @@ class NLUExtractor:
         }:
             llm_result.items = []
             llm_result.income_amount = None
+            llm_result.income_sources = {}
 
         if llm_result.intent != "load_sample":
             llm_result.profile_name = None
@@ -459,6 +601,12 @@ class NLUExtractor:
                 normalized_text,
             )
             result.income_amount = None
+
+        result.income_sources = {
+            source: amount
+            for source, amount in result.income_sources.items()
+            if _income_appears_grounded(amount, text_numbers)
+        }
 
         grounded_items = []
         for item in result.items:
