@@ -63,6 +63,9 @@ LOAD_IN_4BIT=false
    ```bash
    python -m app.cli
    ```
+   Record separate monthly income streams in one message, for example:
+   `Salary 60000, stocks 10000, freelance 20000`. The assistant keeps each
+   source separately and uses their sum for budget calculations.
 2. **Streamlit Web UI:**
    ```bash
    streamlit run app/ui.py

@@ -21,8 +21,10 @@ WELCOME_MESSAGE = {
     "role": "assistant",
     "content": (
         "Hello! I am your **Personal Budget Assistant**. Share your monthly "
-        "income and expenses (e.g., `'I get 30k'`, `'Salary is 25 LPA'`, or `'Salary 65k, rent 18k'`), "
-        "mention percentages (`'15% of income for rent'`), or ask `'categories'` / `'help'`. "
+        "income and expenses (e.g., `'Salary 60k, stocks 10k, freelance 20k'`, `'I get 30k'`, or `'Salary 65k, rent 18k'`), "
+        "mention recurring spending (`'I spend 500 every day on coffee'`, `'2k per week on restaurants'`) "
+        "or percentages (`'15% of income for rent'`), or ask `'categories'` / `'help'`. "
+        "Daily and weekly spending is converted to an average monthly amount. "
         "Your chat and budget are saved automatically across page reloads until you ask to reset for a new month."
     ),
 }
@@ -129,6 +131,7 @@ with st.sidebar:
     snapshot = BudgetSnapshot(
         session_id=state.session_id,
         income=state.income,
+        income_sources=dict(state.income_sources),
         expenses=state.expenses,
         missing_categories=assistant.dialogue.policy.get_missing_categories(state),
         next_prompt_category=state.last_asked_category,
@@ -147,6 +150,12 @@ with st.sidebar:
         f"INR {report.net_balance:,.0f}",
         delta=f"{report.savings_rate_pct:.1f}% savings rate" if report.total_income > 0 else None,
     )
+    if state.income_sources:
+        source_summary = ", ".join(
+            f"{source.replace('_', ' ').title()}: INR {amount:,.0f}"
+            for source, amount in sorted(state.income_sources.items())
+        )
+        st.caption("Income sources — " + source_summary)
 
     if report.total_income > 0 and report.bucket_percentages:
         st.caption(

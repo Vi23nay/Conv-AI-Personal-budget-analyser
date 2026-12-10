@@ -36,6 +36,193 @@ class TestMember2NLU(unittest.TestCase):
         self.assertEqual(cats.get("housing"), 18000.0)
         self.assertEqual(cats.get("groceries"), 6000.0)
 
+    def test_multiple_named_income_sources_and_income_plus_expense(self) -> None:
+        normalized = self.preprocessor.process(
+            "s1", "Salary 60k, stocks 10k, freelance 20k, rent 18k"
+        ).normalized_text
+        res = self.nlu.extract(normalized)
+        self.assertEqual(res.intent, "add_expense")
+        self.assertEqual(res.income_amount, 90000.0)
+        self.assertEqual(
+            res.income_sources,
+            {"salary": 60000.0, "stocks": 10000.0, "freelance": 20000.0},
+        )
+        self.assertEqual([(item.category, item.amount) for item in res.items], [("housing", 18000.0)])
+
+    def test_annual_utility_cost_is_monthly_expense_not_income(self) -> None:
+        normalized = self.preprocessor.process(
+            "s1", "My utilities cost around 3 lakhs per year"
+        ).normalized_text
+        res = self.nlu.extract(normalized, last_asked_category="utilities")
+        self.assertEqual(res.intent, "add_expense")
+        self.assertIsNone(res.income_amount)
+        self.assertEqual(len(res.items), 1)
+        self.assertEqual(res.items[0].category, "utilities")
+        self.assertEqual(res.items[0].amount, 25000.0)
+
+        annual_salary = self.preprocessor.process(
+            "s1", "My salary is 25 lakhs per year"
+        ).normalized_text
+        salary_result = self.nlu.extract(annual_salary)
+        self.assertEqual(salary_result.intent, "provide_income")
+        self.assertAlmostEqual(salary_result.income_amount, 2500000.0 / 12.0, places=2)
+
+    def test_rent_received_from_other_house_is_income_not_housing_expense(self) -> None:
+        normalized = self.preprocessor.process(
+            "s1",
+            "I get a rent of 30k from my another house. And i pay 20k for rent",
+        ).normalized_text
+        result = self.nlu.extract(normalized, last_asked_category="utilities")
+        self.assertEqual(result.intent, "add_expense")
+        self.assertEqual(result.income_amount, 30000.0)
+        self.assertEqual(result.income_sources, {"rental": 30000.0})
+        self.assertEqual(
+            [(item.category, item.amount) for item in result.items],
+            [("housing", 20000.0)],
+        )
+
+    def test_hybrid_corrects_llm_adding_collected_rent_as_housing_expense(self) -> None:
+        from shared.schemas import ExtractedItem, NLUResult
+
+        class BothRentsAsExpensesLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="add_expense",
+                    income_amount=30000.0,
+                    items=[
+                        ExtractedItem(category="housing", amount=30000.0, operation="add"),
+                        ExtractedItem(category="housing", amount=20000.0, operation="add"),
+                    ],
+                    source="llm",
+                )
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=BothRentsAsExpensesLLM())
+        normalized = self.preprocessor.process(
+            "s1",
+            "I get a rent of 30k from my another house. And i pay 20k for rent",
+        ).normalized_text
+        result = extractor.extract(normalized, last_asked_category="utilities")
+        self.assertEqual(result.income_sources, {"rental": 30000.0})
+        self.assertEqual(result.income_amount, 30000.0)
+        self.assertEqual(
+            [(item.category, item.amount) for item in result.items],
+            [("housing", 20000.0)],
+        )
+
+    def test_stock_purchases_remain_expenses_not_income(self) -> None:
+        normalized = self.preprocessor.process("s1", "I invested 10k in stocks").normalized_text
+        res = self.nlu.extract(normalized)
+        self.assertIsNone(res.income_amount)
+        self.assertEqual(res.items[0].category, "savings")
+        self.assertEqual(res.items[0].amount, 10000.0)
+
+    def test_weekly_expenses_convert_to_average_monthly_amounts(self) -> None:
+        text = (
+            "I go out mostly once a week and i spend around 2k in restaurants "
+            "and 3k for comedy shows/movies etc."
+        )
+        normalized = self.preprocessor.process("s1", text).normalized_text
+        result = NLUExtractor(config=get_config()).extract(normalized)
+        self.assertAlmostEqual(result.items[0].amount, 2000.0 * 4.0, places=2)
+        self.assertAlmostEqual(result.items[1].amount, 3000.0 * 4.0, places=2)
+        self.assertIn("4 weeks per month", result.frequency_note or "")
+
+    def test_daily_expenses_convert_to_average_monthly_amounts(self) -> None:
+        normalized = self.preprocessor.process(
+            "s1", "I spend 500 every day on coffee"
+        ).normalized_text
+        result = NLUExtractor(config=get_config()).extract(normalized)
+        self.assertAlmostEqual(result.items[0].amount, 500.0 * 30.0, places=2)
+        self.assertIn("30 days per month", result.frequency_note or "")
+
+        twice_daily = self.preprocessor.process(
+            "s1", "I spend 100 twice a day on coffee"
+        ).normalized_text
+        twice_result = NLUExtractor(config=get_config()).extract(twice_daily)
+        self.assertAlmostEqual(twice_result.items[0].amount, 200.0 * 30.0, places=2)
+
+    def test_weekly_income_sources_convert_to_monthly_without_scaling_monthly_salary(self) -> None:
+        extractor = NLUExtractor(config=get_config())
+        weekly = self.preprocessor.process(
+            "s1", "I get stock bonus of avg 5k per week"
+        ).normalized_text
+        weekly_result = extractor.extract(weekly)
+        self.assertAlmostEqual(weekly_result.income_sources["stocks"], 5000.0 * 4.0, places=2)
+        self.assertAlmostEqual(weekly_result.income_amount, 5000.0 * 4.0, places=2)
+
+        twice_weekly = self.preprocessor.process(
+            "s1", "I get a stocks bonus of 5k twice a week"
+        ).normalized_text
+        twice_result = extractor.extract(twice_weekly)
+        self.assertAlmostEqual(twice_result.income_sources["stocks"], 10000.0 * 4.0, places=2)
+
+        daily = self.preprocessor.process(
+            "s1", "I get a 100 bonus from stocks every day"
+        ).normalized_text
+        daily_result = extractor.extract(daily)
+        self.assertAlmostEqual(daily_result.income_sources["stocks"], 100.0 * 30.0, places=2)
+
+        mixed = self.preprocessor.process(
+            "s1", "Salary 60k per month and stocks bonus 5k per week"
+        ).normalized_text
+        mixed_result = extractor.extract(mixed)
+        self.assertEqual(mixed_result.income_sources["salary"], 60000.0)
+        self.assertAlmostEqual(mixed_result.income_sources["stocks"], 5000.0 * 4.0, places=2)
+        self.assertAlmostEqual(mixed_result.income_amount, 60000.0 + 5000.0 * 4.0, places=2)
+
+    def test_nonweekly_expense_and_income_are_not_scaled(self) -> None:
+        normalized = self.preprocessor.process("s1", "Salary 60k and rent 20k").normalized_text
+        result = NLUExtractor(config=get_config()).extract(normalized)
+        self.assertEqual(result.income_amount, 60000.0)
+        self.assertEqual(result.items[0].amount, 20000.0)
+        self.assertIsNone(result.frequency_note)
+
+    def test_hybrid_corrects_stock_income_misclassified_as_savings(self) -> None:
+        from shared.schemas import ExtractedItem, NLUResult
+
+        class StocksAsSavingsLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="add_expense",
+                    items=[ExtractedItem(category="savings", amount=10000.0)],
+                    source="llm",
+                )
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=StocksAsSavingsLLM())
+        normalized = self.preprocessor.process("s1", "stocks 10k").normalized_text
+        res = extractor.extract(normalized)
+        self.assertEqual(res.intent, "provide_income")
+        self.assertEqual(res.income_amount, 10000.0)
+        self.assertEqual(res.income_sources, {"stocks": 10000.0})
+        self.assertEqual(res.items, [])
+
+    def test_hybrid_corrects_annual_utility_cost_misclassified_as_income(self) -> None:
+        from shared.schemas import NLUResult
+
+        class AnnualExpenseAsIncomeLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(
+                    intent="provide_income",
+                    income_amount=41666.67,
+                    source="llm",
+                )
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=AnnualExpenseAsIncomeLLM())
+        normalized = self.preprocessor.process(
+            "s1", "My utilities cost around 3 lakhs per year"
+        ).normalized_text
+        res = extractor.extract(normalized, last_asked_category="utilities")
+        self.assertEqual(res.intent, "add_expense")
+        self.assertIsNone(res.income_amount)
+        self.assertEqual(res.items[0].category, "utilities")
+        self.assertEqual(res.items[0].amount, 25000.0)
+
     def test_from_to_revision_extracts_new_amount(self) -> None:
         res = self.nlu.extract("Actually change my rent from 15000 to 18000")
         self.assertEqual(res.intent, "revise_amount")
@@ -55,6 +242,23 @@ class TestMember2NLU(unittest.TestCase):
         self.assertEqual(parsed.items[0].category, "housing")
         self.assertEqual(parsed.items[0].amount, 20000.0)
 
+    def test_llm_json_parser_reads_named_income_sources(self) -> None:
+        parsed = parse_llm_json_payload(
+            json.dumps(
+                {
+                    "intent": "provide_income",
+                    "income_amount": 90000,
+                    "income_operation": "set",
+                    "income_sources": {"salary": 60000, "stocks": 10000, "freelance": 20000},
+                    "items": [],
+                    "profile_name": None,
+                    "confidence": 0.95,
+                }
+            ),
+            self.taxonomy,
+        )
+        self.assertEqual(parsed.income_sources, {"salary": 60000.0, "stocks": 10000.0, "freelance": 20000.0})
+
     def test_hybrid_mode_falls_back_gracefully_when_llm_fails(self) -> None:
         class BrokenLLM:
             def extract(self, *args, **kwargs):
@@ -66,6 +270,29 @@ class TestMember2NLU(unittest.TestCase):
         res = extractor.extract("My salary is 60000")
         self.assertEqual(res.source, "rule_fallback")
         self.assertEqual(res.income_amount, 60000.0)
+
+    def test_hybrid_does_not_repeat_reset_from_recent_context_on_hi(self) -> None:
+        from shared.schemas import NLUResult
+
+        class StaleResetLLM:
+            def extract(self, *args, **kwargs):
+                return NLUResult(intent="reset", confidence=0.9, source="llm")
+
+        cfg = get_config()
+        hybrid_cfg = type(cfg)(**{**cfg.__dict__, "nlu_mode": "hybrid"})
+        extractor = NLUExtractor(config=hybrid_cfg, llm_extractor=StaleResetLLM())
+        res = extractor.extract(
+            "Hi",
+            recent_turns=[
+                {"role": "user", "text": "reset for new month"},
+                {"role": "assistant", "text": "Reset your budget and chat history for a new month."},
+            ],
+        )
+        self.assertEqual(res.intent, "greet")
+        self.assertEqual(res.income_sources, {})
+
+        # A reset explicitly requested in the current utterance remains valid.
+        self.assertEqual(self.nlu.extract("reset for new month").intent, "reset")
 
     def test_eval_set_accuracy(self) -> None:
         eval_path = Path(__file__).resolve().parent.parent / "data" / "nlu_eval_set.json"
@@ -551,6 +778,7 @@ class TestMember2NLU(unittest.TestCase):
         self.assertEqual(rule_res.income_amount, 150000.0)
         self.assertEqual(rule_res.income_operation, "set")
         self.assertEqual(rule_res.items, [])
+        self.assertEqual(rule_res.income_sources, {"salary": 100000.0, "freelance": 50000.0})
 
         class PartialPackageLLM:
             def extract(self, *args, **kwargs):
@@ -582,6 +810,11 @@ class TestMember2NLU(unittest.TestCase):
             self.assertEqual(res.intent, "provide_income")
             self.assertEqual(res.income_amount, 150000.0)
             self.assertEqual(res.income_operation, "set")
+            if mode_cfg.nlu_mode == "hybrid":
+                self.assertEqual(
+                    res.income_sources,
+                    {"salary": 100000.0, "freelance": 50000.0},
+                )
 
 
 if __name__ == "__main__":

@@ -44,6 +44,7 @@ Return JSON with this exact schema:
   "intent": "<one allowed intent>",
   "income_amount": <number or null>,
   "income_operation": "set" | "add" | "subtract",
+    "income_sources": {"salary": <monthly amount>, "freelance": <monthly amount>},
   "items": [
     {"category": "<canonical category or custom or null>", "amount": <number or null>, "operation": "set"|"add"|"subtract"|"remove", "is_percentage": <boolean>, "needs_clarification": <boolean>, "unknown_label": <string or null>}
   ],
@@ -58,12 +59,13 @@ Rules:
 5. For reductions or refunds ("subtract 200 from transport", "reduce dining by 1000", "refund 300 on shopping"), use operation "subtract".
 6. If the user expresses an expense as a percentage of income (e.g., "15% of my income is rent"), set "amount": 15 and "is_percentage": true with operation "set".
 7. If the user mentions an expense item that does not map to any known category or custom keyword, set "category": null, "needs_clarification": true, and "unknown_label" to the core item/noun phrase without spend verbs like eat/ate/bought/ordered/spent (e.g., "pet supplies" or "icecream", not "icecream eat").
-8. When a message contains BOTH income and expenses (e.g., "My salary is 65000, rent 18000"), populate BOTH "income_amount" AND "items" (with intent "add_expense"). When multiple income sources appear in one turn (e.g., "monthly income 100000 and earn 50000 freelancing"), sum them into "income_amount" (150000).
+8. When a message contains BOTH income and expenses (e.g., "My salary is 65000, rent 18000"), populate BOTH "income_amount" AND "items" (with intent "add_expense"). Record each distinct monthly income stream in "income_sources" using keys such as salary, freelance, stocks, rental, business, bonus, stipend, pension, or interest. "income_amount" must equal the sum of those sources. For example, salary 60000 + stocks 10000 + freelance 20000 means income_sources={"salary":60000,"stocks":10000,"freelance":20000} and income_amount=90000. Rent RECEIVED from a second house/property is "rental" income; rent PAID for the user's home is a housing expense. When both are mentioned, record both separately (e.g., "I get 30k rent from another house and pay 20k rent" => rental income 30000 and housing expense 20000). Do not classify stock/dividend returns as savings contributions.
 9. When Context pending_clarification is NOT null and the user replies with a category name or 'skip'/'cancel' without numbers, return intent "clarify_category" with items=[{"category": "<category>", "amount": null, "operation": "set", "needs_clarification": false}]. If the user message includes a new numeric amount (e.g., "ice cream eat 750"), classify it as add_expense/revise_amount with that number instead of clarify_category.
 10. NEVER set "income_amount" unless the message explicitly sets or updates the user's own salary/income (NOT "X% of my salary/income", which is a percentage expense). If Context last_asked_category is NOT null and the user gives a bare, approximate, or percentage reply (e.g., "10000", "something around 10000", or "10% of my salary"), return intent "add_expense" with items=[{"category": null, "amount": <number>, "operation": "set", "is_percentage": <true if % else false>, "needs_clarification": false}].
 11. If a greeting also includes income or expenses (e.g., "Hi my name is ... and monthly salary is 100000"), use intent "provide_income" or "add_expense" (NOT "greet") and NEVER put a person's name into "profile_name".
 12. Payments to staff/helpers like "driver salary", "maid salary", or "cook salary" belong to expense category "domestic_help" (NEVER "income_amount" and NEVER "savings"). Only use "savings" when the user explicitly mentions saving/investing (savings, SIP, FD, mutual fund, emergency fund).
 13. If the user asks to reset or start a new month's expenses (e.g., "reset for new month", "start fresh month"), use intent "reset".
+14. Classify ONLY the current user message. Recent conversation is context only; never repeat or re-execute a command from a prior turn. In particular, if the current message is "Hi" after a previous reset, use intent "greet", not "reset".
 
 Few-shot examples:
 User message: "Hi my name is Vinay and monthly salary is 100000"
@@ -108,6 +110,10 @@ _OLLAMA_JSON_SCHEMA: dict[str, Any] = {
             ],
         },
         "income_amount": {"type": ["number", "null"]},
+        "income_sources": {
+            "type": "object",
+            "additionalProperties": {"type": "number"},
+        },
         "income_operation": {
             "type": "string",
             "enum": ["set", "add", "subtract"],
@@ -143,6 +149,7 @@ _OLLAMA_JSON_SCHEMA: dict[str, Any] = {
     "required": [
         "intent",
         "income_amount",
+        "income_sources",
         "income_operation",
         "items",
         "profile_name",
@@ -190,6 +197,16 @@ def parse_llm_json_payload(
 
     income_amt = data.get("income_amount")
     income_val = float(income_amt) if income_amt is not None else None
+    raw_sources = data.get("income_sources")
+    income_sources: dict[str, float] = {}
+    if isinstance(raw_sources, dict):
+        for raw_source, raw_amount in raw_sources.items():
+            source = re.sub(r"[^a-z0-9_]+", "_", str(raw_source).strip().lower()).strip("_")
+            if source and raw_amount is not None:
+                try:
+                    income_sources[source[:40]] = float(raw_amount)
+                except (TypeError, ValueError):
+                    continue
     income_op = str(data.get("income_operation", "set"))
     if income_op not in {"set", "add", "subtract", "remove"}:
         income_op = "set"
@@ -234,6 +251,7 @@ def parse_llm_json_payload(
         income_amount=income_val,
         income_operation=income_op,  # type: ignore[arg-type]
         items=parsed_items,
+        income_sources=income_sources,
         profile_name=data.get("profile_name"),
         confidence=max(0.0, min(1.0, confidence)),
         source="llm",

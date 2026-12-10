@@ -12,11 +12,14 @@ _NEGATIVE_RE = re.compile(r"(?<!\w)-\s*\d+(?:\.\d+)?|\bminus\s+\d+(?:\.\d+)?", r
 _COMMA_NUMBER_RE = re.compile(r"(\d),(?=\d)")
 _RUPEE_SUFFIX_RE = re.compile(r"(\d(?:\.\d+)?\s*[kKlL]?)\s*/-(?=\s|$|[,.;:!?])")
 _LPA_RE = re.compile(
-    r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)\s*(?:"
-    r"l\s*\.?\s*p\s*\.?\s*a\.?|"
-    r"lakhs?\s*(?:per\s+(?:annum|year)|p\.?\s*a\.?)|"
-    r"lacs?\s*(?:per\s+(?:annum|year)|p\.?\s*a\.?)"
-    r")(?![a-zA-Z])",
+    r"(?<![a-zA-Z0-9.])(\d+(?:\.\d+)?)\s*"
+    r"l\s*\.?\s*p\s*\.?\s*a\.?(?![a-zA-Z])",
+    re.IGNORECASE,
+)
+_ANNUAL_AMOUNT_RE = re.compile(
+    r"(?<![a-zA-Z0-9.])"
+    r"(\d+(?:\.\d+)?)\s*(lakhs?|lacs?|k)?\s*"
+    r"(?:per\s+(?:annum|year)|a\s+year|annually|per\s+annually)\b",
     re.IGNORECASE,
 )
 _LAKH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|L)\b", re.IGNORECASE)
@@ -79,6 +82,21 @@ class InputPreprocessor:
             return f"monthly income {monthly_amount:.2f}"
 
         normalized = _LPA_RE.sub(_monthly_lpa, normalized)
+
+        # Annual amounts may describe expenses as well as income. Preserve the
+        # surrounding phrase/category and only normalize the amount and period.
+        def _monthly_annual_amount(match: re.Match[str]) -> str:
+            amount = float(match.group(1))
+            unit = (match.group(2) or "").lower()
+            if unit in {"lakh", "lakhs", "lac", "lacs"}:
+                amount *= 100_000.0
+            elif unit == "k":
+                amount *= 1_000.0
+            monthly_amount = amount / 12.0
+            formatted = f"{monthly_amount:.2f}".rstrip("0").rstrip(".")
+            return f"{formatted} per month"
+
+        normalized = _ANNUAL_AMOUNT_RE.sub(_monthly_annual_amount, normalized)
         normalized = _scale_match(_LAKH_RE, 100_000.0, normalized)
         normalized = _scale_match(_THOUSAND_RE, 1_000.0, normalized)
         normalized = re.sub(r"\s+", " ", normalized).strip()

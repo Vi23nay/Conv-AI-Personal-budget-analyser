@@ -34,6 +34,7 @@ class DialogueManager:
     def _push_undo_snapshot(self, state: DialogueState) -> None:
         snapshot = {
             "income": state.income,
+            "income_sources": dict(state.income_sources),
             "expenses": dict(state.expenses),
             "last_asked_category": state.last_asked_category,
             "last_referenced_category": state.last_referenced_category,
@@ -66,40 +67,66 @@ class DialogueManager:
     def _apply_income(
         self, state: DialogueState, amount: float, operation: str
     ) -> tuple[Optional[str], Optional[str]]:
+        return self._apply_income_source(state, "salary", amount, operation)
+
+    def _apply_income_source(
+        self,
+        state: DialogueState,
+        source: str,
+        amount: float,
+        operation: str,
+    ) -> tuple[Optional[str], Optional[str]]:
         if amount <= 0:
             return None, "Income must be a positive number; existing income was kept unchanged."
-        old_val = state.income
+        source = source.strip().lower().replace(" ", "_") or "other"
+        if not state.income_sources and state.income > 0:
+            state.income_sources = {"salary": round(state.income, 2)}
+        old_total = state.income
+        old_source = state.income_sources.get(source, 0.0)
         if operation == "add":
-            state.income = round(old_val + amount, 2)
-            if old_val > 0:
-                state.revision_history.append(
-                    {"turn": state.turn_count, "field": "income", "old": old_val, "new": state.income}
-                )
-                return (
-                    f"Added INR {amount:,.2f} to monthly income (INR {old_val:,.2f} -> INR {state.income:,.2f}).",
-                    None,
-                )
-            return f"Recorded monthly income as INR {state.income:,.2f}.", None
+            new_source = round(old_source + amount, 2)
+        elif operation == "subtract":
+            if old_source <= 0:
+                return None, f"No existing {source} income found to subtract INR {amount:,.2f} from."
+            new_source = max(0.0, round(old_source - amount, 2))
+        else:
+            new_source = round(amount, 2)
 
-        if operation == "subtract":
-            if old_val <= 0:
-                return None, "Monthly income is currently 0; nothing to subtract from."
-            state.income = max(0.0, round(old_val - amount, 2))
-            state.revision_history.append(
-                {"turn": state.turn_count, "field": "income", "old": old_val, "new": state.income}
-            )
-            return (
-                f"Subtracted INR {amount:,.2f} from monthly income (INR {old_val:,.2f} -> INR {state.income:,.2f}).",
-                None,
-            )
+        if new_source > 0:
+            state.income_sources[source] = new_source
+        else:
+            state.income_sources.pop(source, None)
+        state.income = round(sum(state.income_sources.values()), 2)
+        new_total = state.income
 
-        state.income = round(amount, 2)
-        if old_val > 0 and old_val != state.income:
+        if old_total > 0 and old_total != new_total:
             state.revision_history.append(
-                {"turn": state.turn_count, "field": "income", "old": old_val, "new": state.income}
+                {
+                    "turn": state.turn_count,
+                    "field": "income" if source == "salary" else f"income:{source}",
+                    "old": old_total,
+                    "new": new_total,
+                }
             )
-            return f"Updated monthly income from INR {old_val:,.2f} to INR {state.income:,.2f}.", None
-        return f"Recorded monthly income as INR {state.income:,.2f}.", None
+        source_label = source.replace("_", " ").title()
+        if operation == "add" and old_source > 0:
+            source_action = f"Added INR {amount:,.2f} to {source_label} income (INR {old_source:,.2f} -> INR {new_source:,.2f})."
+        elif operation == "subtract":
+            source_action = f"Subtracted INR {amount:,.2f} from {source_label} income (INR {old_source:,.2f} -> INR {new_source:,.2f})."
+        elif operation == "set" and old_source > 0 and old_source != new_source:
+            source_action = f"Updated {source_label} income from INR {old_source:,.2f} to INR {new_source:,.2f}."
+        else:
+            source_action = f"Recorded {source_label} income as INR {new_source:,.2f}."
+
+        if source == "salary":
+            if operation == "add" and old_total > 0:
+                return f"Added INR {amount:,.2f} to monthly income (INR {old_total:,.2f} -> INR {new_total:,.2f}).", None
+            if operation == "subtract":
+                return f"Subtracted INR {amount:,.2f} from monthly income (INR {old_total:,.2f} -> INR {new_total:,.2f}).", None
+            if old_total > 0 and old_total != new_total:
+                return f"Updated monthly income from INR {old_total:,.2f} to INR {new_total:,.2f}.", None
+            return f"Recorded monthly income as INR {new_total:,.2f}.", None
+        return f"{source_action} Total monthly income is now INR {new_total:,.2f}.", None
 
     def _apply_expense_item(
         self,
@@ -238,6 +265,7 @@ class DialogueManager:
             return state, BudgetSnapshot(
                 session_id=session_id,
                 income=state.income,
+                income_sources=dict(state.income_sources),
                 expenses=dict(state.expenses),
                 missing_categories=missing,
                 next_prompt_category=next_cat,
@@ -260,6 +288,7 @@ class DialogueManager:
             return state, BudgetSnapshot(
                 session_id=session_id,
                 income=state.income,
+                income_sources=dict(state.income_sources),
                 expenses=dict(state.expenses),
                 missing_categories=missing,
                 next_prompt_category=next_cat,
@@ -271,6 +300,7 @@ class DialogueManager:
         if nlu.intent == "reset":
             self._push_undo_snapshot(state)
             state.income = 0.0
+            state.income_sources = {}
             state.expenses = {}
             state.last_asked_category = None
             state.last_referenced_category = None
@@ -285,6 +315,10 @@ class DialogueManager:
             if state.undo_stack:
                 prev = state.undo_stack.pop()
                 state.income = float(prev["income"])
+                state.income_sources = {
+                    str(k): float(v)
+                    for k, v in prev.get("income_sources", {"salary": state.income}).items()
+                }
                 state.expenses = dict(prev["expenses"])
                 state.last_asked_category = prev["last_asked_category"]
                 state.last_referenced_category = prev["last_referenced_category"]
@@ -308,6 +342,7 @@ class DialogueManager:
                 self._push_undo_snapshot(state)
                 profile_key, profile_data = loaded
                 state.income = float(profile_data["income"])
+                state.income_sources = {"salary": round(state.income, 2)} if state.income > 0 else {}
                 state.expenses = {
                     k: float(v) for k, v in profile_data.get("expenses", {}).items()
                 }
@@ -360,12 +395,21 @@ class DialogueManager:
             "revise_amount",
             "remove_expense",
         }:
-            has_mutation = nlu.income_amount is not None or len(nlu.items) > 0
+            has_mutation = bool(nlu.income_sources) or nlu.income_amount is not None or len(nlu.items) > 0
             if has_mutation:
                 self._push_undo_snapshot(state)
                 state.pending_clarification = None
 
-            if nlu.income_amount is not None:
+            if nlu.income_sources:
+                for source, amount in nlu.income_sources.items():
+                    action, warn = self._apply_income_source(
+                        state, source, amount, nlu.income_operation
+                    )
+                    if action:
+                        actions_taken.append(action)
+                    if warn:
+                        warnings.append(warn)
+            elif nlu.income_amount is not None:
                 action, warn = self._apply_income(
                     state, nlu.income_amount, nlu.income_operation
                 )
@@ -464,6 +508,7 @@ class DialogueManager:
         return state, BudgetSnapshot(
             session_id=session_id,
             income=state.income,
+            income_sources=dict(state.income_sources),
             expenses=dict(state.expenses),
             missing_categories=missing,
             next_prompt_category=next_prompt_category,
